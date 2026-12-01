@@ -15,6 +15,10 @@ permissions:
   contents: write
   pull-requests: write
 
+env:
+  # Assigned on approval so the PR shows up in QA's notifications and "Assigned to me".
+  QA_ASSIGNEE: Esteraa
+
 jobs:
   approved-to-release:
     if: >-
@@ -34,6 +38,17 @@ jobs:
               issue_number: pr.number,
               labels: ['functional-qa'],
             });
+
+            try {
+              await github.rest.issues.addAssignees({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: pr.number,
+                assignees: [process.env.QA_ASSIGNEE],
+              });
+            } catch (error) {
+              core.warning(`Could not assign ${process.env.QA_ASSIGNEE} to #${pr.number}: ${error.message}`);
+            }
 
             // GitHub merges it as soon as the release ruleset is satisfied (approval + checks).
             try {
@@ -67,6 +82,7 @@ jobs:
             } catch (error) {
               // The label was already gone.
             }
+            await github.rest.issues.removeAssignees({owner, repo, issue_number: pr.number, assignees: [process.env.QA_ASSIGNEE]});
 
             // The branch is deleted after the merge into release; bring it back from the PR's
             // last commit so only this feature goes to main.
