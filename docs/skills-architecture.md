@@ -463,7 +463,7 @@ The module ships with these tools, grouped by skill area:
 | Tool | Class | Read-only | Description |
 |------|-------|-----------|-------------|
 | `sales_data` | `Service\Skills\Analytics\SalesData` | Yes | Revenue summaries, top products, recent orders, order counts by status. Supports period filters (`today`, `7days`, `30days`, custom date ranges). |
-| `product_data` | `Service\Skills\Analytics\ProductData` | Yes | Product search, lookup by SKU, inventory counts, low-stock alerts. |
+| `product_data` | `Service\Skills\Analytics\ProductData` | Yes | Product search, lookup by SKU, inventory counts, low-stock alerts. `missing_images`: products a store view shows without an image, per active store view or one store view (`store`), with the reason `no_gallery` (no gallery images at all), `all_disabled` (every gallery image hidden in that store view) or `no_base_image` (images to show, but none set as the base image there); the store view's own values count, with the default scope as fallback. By default only live products (enabled, in the website, visible in the catalog), which leaves out the simple products behind a configurable; `only_live: false` checks every product, `type` narrows it to one product type, and the answer flags `is_partial` when the list is cut. Reads the catalog tables only, not whether the image files are on disk. |
 | `customer_data` | `Service\Skills\Analytics\CustomerData` | Yes | Customer counts, recent signups, top spenders. **Never returns PII** — only aggregates and IDs. |
 
 ### Catalog

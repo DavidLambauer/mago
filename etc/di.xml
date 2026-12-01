@@ -411,6 +411,7 @@
                 <item name="get_by_sku" xsi:type="object">MagoAssistant\Mago\Service\Skills\Analytics\ProductData\GetBySkuAction</item>
                 <item name="count" xsi:type="object">MagoAssistant\Mago\Service\Skills\Analytics\ProductData\CountAction</item>
                 <item name="low_stock" xsi:type="object">MagoAssistant\Mago\Service\Skills\Analytics\ProductData\LowStockAction</item>
+                <item name="missing_images" xsi:type="object">MagoAssistant\Mago\Service\Skills\Analytics\ProductData\MissingImagesAction</item>
             </argument>
         </arguments>
     </type>
