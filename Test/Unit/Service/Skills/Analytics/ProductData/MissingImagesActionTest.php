@@ -10,10 +10,15 @@ use Magento\Catalog\Api\Data\ProductTypeInterface;
 use Magento\Catalog\Api\ProductTypeListInterface;
 use Magento\Store\Model\Store;
 use Magento\Store\Model\StoreManagerInterface;
+use MagoAssistant\Mago\Service\Skills\Analytics\ProductData;
+use MagoAssistant\Mago\Service\Skills\Analytics\ProductData\AttributeFillRateAction;
 use MagoAssistant\Mago\Service\Skills\Analytics\ProductData\MissingImagesAction;
 use MagoAssistant\Mago\Service\Skills\Analytics\ProductData\MissingImagesReport;
 use MagoAssistant\Mago\Service\Skills\Catalog\CategoryData\ActiveStores;
+use MagoAssistant\Mago\Service\Url\EntityRouteMap;
 use MagoAssistant\Mago\Service\Url\SecureAdminUrl;
+use MagoAssistant\Mago\Test\Unit\Fakes\FakeAttributeFillRateReport;
+use MagoAssistant\Mago\Test\Unit\Fakes\FakeAuthorization;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
@@ -220,9 +225,30 @@ final class MissingImagesActionTest extends TestCase
         $schema = $this->action([])->getParameterSchema();
 
         self::assertSame(['store', 'only_live', 'type', 'limit'], array_keys($schema));
-        foreach (['store', 'only_live', 'type'] as $parameter) {
+        foreach (['only_live', 'type'] as $parameter) {
             self::assertStringStartsWith('missing_images: ', $schema[$parameter]['description'], $parameter);
         }
+    }
+
+    /**
+     * attribute_fill_rate takes store as well and registers first, and the tool keeps the first
+     * description of a parameter, so the one the model sees has to cover both actions.
+     */
+    #[Test]
+    public function theStoreDescriptionOnTheProductDataToolCoversBothActions(): void
+    {
+        $skill = new ProductData(new FakeAuthorization(), $this->createStub(EntityRouteMap::class), [
+            'attribute_fill_rate' => new AttributeFillRateAction(
+                new FakeAttributeFillRateReport(),
+                new ActiveStores($this->createStub(StoreManagerInterface::class))
+            ),
+            'missing_images' => $this->action([]),
+        ]);
+
+        $description = $skill->getParameterSchema()['properties']['store']['description'];
+
+        self::assertStringContainsString('attribute_fill_rate: ', $description);
+        self::assertStringContainsString('missing_images: ', $description);
     }
 
     #[Test]

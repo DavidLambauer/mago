@@ -9,6 +9,7 @@ namespace MagoAssistant\Mago\Service\Skills\Analytics\ProductData;
 use Magento\Catalog\Api\ProductTypeListInterface;
 use MagoAssistant\Mago\Api\Skill\ActionInterface;
 use MagoAssistant\Mago\Service\Privacy\PiiClass;
+use MagoAssistant\Mago\Service\Skills\Analytics\ProductData;
 use MagoAssistant\Mago\Service\Skills\Catalog\CategoryData\ActiveStores;
 use MagoAssistant\Mago\Service\Skills\ResultLimit;
 use MagoAssistant\Mago\Service\Url\SecureAdminUrl;
@@ -47,7 +48,7 @@ class MissingImagesAction implements ActionInterface
         return [
             'store' => [
                 'type' => 'string',
-                'description' => 'missing_images: store view code to check. Omit for every active store view.',
+                'description' => ProductData::STORE_DESCRIPTION,
             ],
             'only_live' => [
                 'type' => 'boolean',
