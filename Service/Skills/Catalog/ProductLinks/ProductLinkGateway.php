@@ -19,6 +19,7 @@ use Magento\Framework\DataObject;
 use Magento\Framework\EntityManager\MetadataPool;
 use Magento\Framework\Event\ManagerInterface as EventManager;
 use Magento\Framework\Indexer\CacheContext;
+use MagoAssistant\Mago\Service\Error\ErrorReporter;
 use Throwable;
 
 /**
@@ -44,7 +45,8 @@ class ProductLinkGateway implements ProductLinkGatewayInterface
         private readonly LinkTypeProvider $linkTypeProvider,
         private readonly MetadataPool $metadataPool,
         private readonly CacheContext $cacheContext,
-        private readonly EventManager $eventManager
+        private readonly EventManager $eventManager,
+        private readonly ErrorReporter $errorReporter
     ) {
     }
 
@@ -162,9 +164,24 @@ class ProductLinkGateway implements ProductLinkGatewayInterface
     }
 
     /**
+     * Best effort: the links are already saved, so a failing cache clean is logged instead of
+     * reported as a failed write, which would make the admin or the model try it again.
+     *
      * @param list<string> $skus
      */
     private function cleanProductPages(array $skus): void
+    {
+        try {
+            $this->dispatchCacheClean($skus);
+        } catch (Throwable $exception) {
+            $this->errorReporter->log('Product links page cache clean', $exception);
+        }
+    }
+
+    /**
+     * @param list<string> $skus
+     */
+    private function dispatchCacheClean(array $skus): void
     {
         $this->cacheContext->registerEntities(Product::CACHE_TAG, $this->productIds($skus));
         $this->eventManager->dispatch('clean_cache_by_tags', ['object' => $this->cacheContext]);

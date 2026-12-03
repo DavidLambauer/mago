@@ -12,6 +12,7 @@ use MagoAssistant\Mago\Service\Skills\Catalog\ProductLinks\LinkType;
 use MagoAssistant\Mago\Service\Skills\Catalog\ProductLinks\LinkWriteFailedException;
 use MagoAssistant\Mago\Service\Skills\Catalog\ProductLinks\ProductLink;
 use MagoAssistant\Mago\Service\Skills\Catalog\ProductLinks\ProductLinkGateway;
+use MagoAssistant\Mago\Test\Integration\Fakes\FakeFailingEventManager;
 use MagoAssistant\Mago\Test\Integration\MagentoObjectManager;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
@@ -96,6 +97,25 @@ final class ProductLinkGatewayTest extends TestCase
         } catch (LinkWriteFailedException) {
             self::assertSame($this->describe($before), $this->describe($this->gateway()->findLinks([$owner], LinkType::Related)));
         }
+    }
+
+    #[Test]
+    public function aFailingPageCacheCleanStillKeepsTheSavedLinks(): void
+    {
+        [$owner, $before] = $this->productWithRelatedLinks();
+        $added = new ProductLink($owner, LinkType::Related, $this->skuNotLinkedFrom($owner, $before), 99);
+        $eventManager = new FakeFailingEventManager();
+        $gateway = MagentoObjectManager::get()->create(ProductLinkGateway::class, ['eventManager' => $eventManager]);
+
+        $this->cleanup[] = new LinkChangeSet(LinkType::Related, [], [$added]);
+
+        $gateway->apply(new LinkChangeSet(LinkType::Related, [$added]));
+
+        self::assertSame(['clean_cache_by_tags'], $eventManager->dispatchedEvents());
+        self::assertSame(
+            [...$this->describe($before), $this->describe([$added])[0]],
+            $this->describe($this->gateway()->findLinks([$owner], LinkType::Related))
+        );
     }
 
     private function applyAndUndo(LinkChangeSet $changes, LinkChangeSet $undo): void
