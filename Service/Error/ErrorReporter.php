@@ -113,8 +113,10 @@ class ErrorReporter
                 'The AI provider\'s content filter blocked this request. Rephrase it and try again. Reference: %1',
                 $reference
             ),
+            // MageOS_AiBase also types a conversation over the model's context window this way
             $exception instanceof AiInvalidRequestException => __(
-                'The AI provider rejected the request. Check the model configured for this service. Reference: %1',
+                'The AI provider rejected the request. Check the model configured for this service, '
+                . 'or start a new conversation if this one is long. Reference: %1',
                 $reference
             ),
             default => __(

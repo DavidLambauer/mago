@@ -125,7 +125,8 @@ final class ErrorReporterTest extends TestCase
             ],
             'rejected request' => [
                 new AiInvalidRequestException(self::providerText()),
-                'The AI provider rejected the request. Check the model configured for this service.',
+                'The AI provider rejected the request. Check the model configured for this service, '
+                    . 'or start a new conversation if this one is long.',
             ],
         ];
     }
@@ -178,6 +179,8 @@ final class ErrorReporterTest extends TestCase
         );
         self::assertStringNotContainsString('anthropic', $message);
         self::assertStringNotContainsString('example.test', $message);
+        self::assertStringNotContainsString('sk-ant-live-123', $message);
+        self::assertStringNotContainsString('invalid x-api-key', $message);
     }
 
     /**
