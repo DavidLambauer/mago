@@ -169,6 +169,20 @@ final class LinkPlannerTest extends TestCase
     }
 
     #[Test]
+    public function itRemovesALinkPointingBackWhenTwoWayEvenIfTheProductDoesNotLinkForward(): void
+    {
+        $gateway = (new FakeProductLinkGateway())->withProducts('WJ10', '24-MB01')
+            ->withLink('24-MB01', LinkType::Crosssell, 'WJ10', 1);
+
+        $changes = (new LinkPlanner($gateway))->planRemovals($this->request([
+            'skus' => ['WJ10'], 'linked_skus' => ['24-MB01'], 'link_type' => 'crosssell', 'two_way' => true,
+        ]))->changes();
+
+        self::assertSame(['24-MB01 -crosssell-> WJ10 @1'], $this->describe($changes->deletes));
+        self::assertSame(['WJ10 -crosssell-> 24-MB01 @0'], $this->describe($changes->skipped));
+    }
+
+    #[Test]
     public function itRefusesARemovalWhenNoneOfTheLinksExist(): void
     {
         $gateway = (new FakeProductLinkGateway())->withProducts('CAM-1', 'LENS');

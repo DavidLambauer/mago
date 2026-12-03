@@ -7,8 +7,8 @@ declare(strict_types=1);
 namespace MagoAssistant\Mago\Service\Skills\Catalog\ProductLinks;
 
 /**
- * The writes one call makes, worked out once from the current links so the confirmation card and
- * the save describe the same thing. "skipped" holds what was asked for but needs no write: a link
+ * The writes one call makes, worked out from the current links; the confirmation card describes it
+ * and the save writes it. "skipped" holds what was asked for but needs no write: a link
  * that already exists when adding, or one that does not exist when removing.
  */
 final readonly class LinkChangeSet

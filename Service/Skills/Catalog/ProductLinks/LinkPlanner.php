@@ -8,8 +8,9 @@ namespace MagoAssistant\Mago\Service\Skills\Catalog\ProductLinks;
 
 /**
  * Works out the writes of add_links, remove_links and set_positions from the current links, or the
- * reason the call would be refused. The card, the refusal and the save all call this, so what the
- * administrator confirms is what gets written.
+ * reason the call would be refused. The card, the refusal and the save each plan with the same rules
+ * from the links as they are at that moment. When the links change between the card and the
+ * confirm, the save follows the current links, and its result names every link it wrote.
  */
 class LinkPlanner
 {
@@ -186,29 +187,34 @@ class LinkPlanner
         $current = $this->gateway->findLinks($productSkus, $type);
         $deletes = [];
         $skipped = [];
+        $requested = [];
         foreach ($productSkus as $productSku) {
             $own = array_values(array_filter($current, static fn (ProductLink $link): bool => $link->isFrom($productSku)));
             if ($request->linkedSkus === []) {
                 $deletes = [...$deletes, ...$own];
+                $requested = [...$requested, ...$own];
                 continue;
             }
             foreach ($request->linkedSkus as $linkedSku) {
+                $pair = new ProductLink($productSku, $type, $this->canonical($linkedSku, $products), 0);
+                $requested[] = $pair;
                 $link = $this->findPointingAt($linkedSku, $own);
                 if ($link === null) {
-                    $skipped[] = new ProductLink($productSku, $type, $this->canonical($linkedSku, $products), 0);
+                    $skipped[] = $pair;
                     continue;
                 }
                 $deletes[] = $link;
             }
         }
 
-        $deletes = $request->isTwoWay ? [...$deletes, ...$this->reverseLinksOf($deletes, $type)] : $deletes;
+        $deletes = $request->isTwoWay ? [...$deletes, ...$this->reverseLinksOf($requested, $type)] : $deletes;
 
         return new LinkChangeSet($type, [], $this->unique($deletes), $skipped);
     }
 
     /**
-     * The links that point back at the product of each given link
+     * The links that point back at the product of each given pair, whether or not the pair itself
+     * exists as a link
      *
      * @param list<ProductLink> $links
      * @return list<ProductLink>
