@@ -481,6 +481,8 @@ define([
         if (showingHistory) hideHistory();
         if (showingLog) hideLog();
         hideSlashMenu();
+        const dockHint = qs('#mago-dock-hint');
+        if (dockHint) dockHint.hidden = true;
         saveState();
         // Off screen but still in the DOM, the closed panel would otherwise stay in the tab order.
         chat.inert = true;
@@ -514,6 +516,10 @@ define([
             const draft = input.value;
             if (busy) {
                 if (draft.trim()) {
+                    // The bar is hidden behind the panel now: say where its text went
+                    const hint = qs('#mago-dock-hint');
+                    hint.hidden = false;
+                    announce(hint.textContent.trim());
                     return;
                 }
                 dockInput.value = '';

@@ -231,6 +231,10 @@ $starterIcons = [
     <div id="mago-privacy-hint" class="mago-privacy-hint" hidden>
         <?= $escaper->escapeHtml(__('This looks like personal data. It is filtered best-effort before reaching the AI provider; avoid pasting customer details.')) ?>
     </div>
+    <?php /* Shown when the chat bar sends while a reply is coming in and this field holds a draft. */ ?>
+    <div id="mago-dock-hint" class="mago-privacy-hint" hidden>
+        <?= $escaper->escapeHtml(__('Your question is still in the chat bar, so the draft here is kept. Send it from there once this reply is done.')) ?>
+    </div>
 </aside>
 
 <?php /* Chat bar (Chat Settings > Display Mode): a message typed here opens the panel and is sent there.
