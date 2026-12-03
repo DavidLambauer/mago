@@ -186,9 +186,12 @@ changes in place, it does not move.
 - `error` events render as a danger callout (W18);
 - the slash menu is the S14 skill menu, coloured green for read-only skills and
   orange for skills that write. A `/` at the start lists commands and skills;
-  a `/` after a space mid-sentence lists skills only and the pick replaces
-  the `/word` with "the <skill> skill". The "/ for skills" hint on the welcome
-  screen types the `/` for the admin, after any question already typed;
+  a `/` after a space mid-sentence lists skills only, matched on name, and the
+  pick replaces the `/word` with "the <skill> skill". Mid-sentence nothing is
+  highlighted, so Enter still sends ("404s on /customer"); the arrow keys and
+  Enter, Tab, or a click insert. The "/ for skills" hint on the welcome screen
+  types the `/` for the admin, after any question already typed, and starts on
+  the first row;
 - ```` ```mago ```` fenced blocks in an answer render as widgets. Chips and
   suggestion cards send their label as the next question; the S10 value prompt
   sends the typed or picked value;
