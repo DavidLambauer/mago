@@ -145,6 +145,12 @@ websites, customer groups (guests called out) and dates it applies to; `create_c
 many working codes it creates for which rule; `apply_rules` says it reprices every product from
 all active catalog rules. `review_manager` `approve` says the review goes live on its product
 page right away; an already approved review gets the plain card.
+`cms_data` `create_page`, `create_block`, `update_page` and `update_block` say the content goes
+live for every storefront visitor as written (Magento does not filter CMS content): a new enabled
+page, a block wherever its identifier is used, new content on an enabled page or block or a new title on an enabled page,
+and enabling or disabling one. Content holding scripts, frames, forms or event handlers gets an
+extra line, also on a disabled page. Editing a disabled page that stays disabled gets the plain
+card (#196).
 `config_writer` uses it for storefront scripts, admin security, URLs, mail routing, developer,
 environment and sensitive settings, with the current and the new value (#245). The ACL still
 decides whether the admin may make the change at all.
@@ -463,7 +469,7 @@ The module ships with these tools, grouped by skill area:
 | Tool | Class | Read-only | Description |
 |------|-------|-----------|-------------|
 | `sales_data` | `Service\Skills\Analytics\SalesData` | Yes | Revenue summaries, top products, recent orders, order counts by status. Supports period filters (`today`, `7days`, `30days`, custom date ranges). |
-| `product_data` | `Service\Skills\Analytics\ProductData` | Yes | Product search, lookup by SKU, inventory counts, low-stock alerts. |
+| `product_data` | `Service\Skills\Analytics\ProductData` | Yes | Product search, lookup by SKU, inventory counts, low-stock alerts. `attribute_fill_rate`: per product attribute, how many of the products that can have it (attribute set holds it, product type in its `apply_to`) have a value, least filled first by fill rate, with CSV export of every attribute. NULL, blank strings and `no_selection` are empty; `0` and "No" are a value. By default merchant-created attributes, every product and the default scope; `include_system`, `only_enabled`, `attribute_set` (name or id) and `store` (store view value with default fallback, products in its website) change that. Static attributes, `tier_price`, `quantity_and_stock_status` and `gallery` are left out. |
 | `customer_data` | `Service\Skills\Analytics\CustomerData` | Yes | Customer counts, recent signups, top spenders. **Never returns PII** — only aggregates and IDs. |
 
 ### Catalog
@@ -495,7 +501,7 @@ The module ships with these tools, grouped by skill area:
 
 | Tool | Class | Read-only | Description |
 |------|-------|-----------|-------------|
-| `cms_data` | `Service\Skills\Content\CmsData` | Mixed | List, read, create and update CMS pages and blocks. Read actions (list/get) execute automatically; write actions (create/update) require confirmation. New pages and blocks target all store views or one store view via `store_id`. Uses `isReadOnlyAction()` for per-action granularity. |
+| `cms_data` | `Service\Skills\Content\CmsData` | Mixed | List, read, create and update CMS pages and blocks. Read actions (list/get) execute automatically; write actions (create/update) require confirmation, with a caution card when the content reaches the storefront. New pages and blocks target all store views or one store view via `store_id`. Uses `isReadOnlyAction()` for per-action granularity. |
 | `content_generator` | `Service\Skills\Content\ContentGenerator` | No | AI-powered product description, meta, and short description generation. Two-phase: first call returns product context, second call saves confirmed content. Works on the default scope or on one store view via `store_id`. |
 
 ### Navigation
