@@ -7,8 +7,10 @@ declare(strict_types=1);
 namespace MagoAssistant\Mago\Test\Integration\Service\Skills\Analytics\ProductData;
 
 use Magento\Catalog\Api\Data\ProductInterface;
+use Magento\Eav\Model\Config as EavConfig;
 use Magento\Framework\App\ResourceConnection;
 use Magento\Framework\EntityManager\MetadataPool;
+use Magento\Store\Api\Data\StoreInterface;
 use Magento\Store\Model\StoreManagerInterface;
 use MagoAssistant\Mago\Service\Skills\Analytics\ProductData\AttributeFillRateReport;
 use MagoAssistant\Mago\Service\Skills\Analytics\ProductData\AttributeFillRateScope;
@@ -39,6 +41,9 @@ final class AttributeFillRateReportTest extends TestCase
     public function theFilledCountMatchesAnIndependentCountOfTheValueTable(): void
     {
         $report = $this->report()->build(new AttributeFillRateScope(isIncludingSystem: true));
+        if ($report['product_count'] === 0) {
+            self::markTestSkipped('Needs a catalog with products');
+        }
         $description = $this->row($report['attributes'], 'description');
 
         self::assertSame($this->filledDescriptions(), $description['filled_count']);
@@ -60,6 +65,156 @@ final class AttributeFillRateReportTest extends TestCase
         foreach ($storeView['attributes'] as $row) {
             self::assertLessThanOrEqual($row['applicable_count'], $row['filled_count'], $row['attribute_code']);
         }
+    }
+
+    /**
+     * A store view value over an empty default counts as filled in that store view only. Written in a
+     * transaction that is rolled back, so the catalog is left as it was (PR #366 review).
+     */
+    #[Test]
+    public function aStoreViewValueOverAnEmptyDefaultCountsInThatStoreViewOnly(): void
+    {
+        [$productLink, $store] = $this->productWithoutDefault('meta_title');
+
+        [$defaultBefore, $storeBefore, $defaultAfter, $storeAfter] = $this->countsAroundStoreValue(
+            'meta_title',
+            $productLink,
+            $store,
+            'Store view title'
+        );
+
+        self::assertSame($storeBefore + 1, $storeAfter);
+        self::assertSame($defaultBefore, $defaultAfter);
+    }
+
+    /**
+     * A blank store view value replaces a filled default: the product is empty in that store view.
+     */
+    #[Test]
+    public function aBlankStoreViewValueOverridesAFilledDefault(): void
+    {
+        [$productLink, $store] = $this->productWithDefault('name');
+
+        [$defaultBefore, $storeBefore, $defaultAfter, $storeAfter] = $this->countsAroundStoreValue(
+            'name',
+            $productLink,
+            $store,
+            ''
+        );
+
+        self::assertSame($storeBefore - 1, $storeAfter);
+        self::assertSame($defaultBefore, $defaultAfter);
+    }
+
+    /**
+     * Filled counts on the default scope and in the store view, before and after writing one store value.
+     *
+     * @return array{int,int,int,int}
+     */
+    private function countsAroundStoreValue(string $code, int $productLink, StoreInterface $store, string $value): array
+    {
+        $storeScope = new AttributeFillRateScope((int)$store->getId(), (int)$store->getWebsiteId(), isIncludingSystem: true);
+        $defaultScope = new AttributeFillRateScope(isIncludingSystem: true);
+        $filled = fn (AttributeFillRateScope $scope): int => $this->row($this->freshReport()->build($scope)['attributes'], $code)['filled_count'];
+        $connection = MagentoObjectManager::get()->get(ResourceConnection::class)->getConnection();
+
+        $before = [$filled($defaultScope), $filled($storeScope)];
+        $connection->beginTransaction();
+        try {
+            $connection->insertOnDuplicate($this->valueTable($code), [
+                $this->linkField() => $productLink,
+                'attribute_id' => $this->attributeId($code),
+                'store_id' => (int)$store->getId(),
+                'value' => $value,
+            ], ['value']);
+
+            return [...$before, $filled($defaultScope), $filled($storeScope)];
+        } finally {
+            $connection->rollBack();
+        }
+    }
+
+    /**
+     * @return array{int,StoreInterface} Link field value of a product in the default store view's website
+     */
+    private function productWithoutDefault(string $code): array
+    {
+        return $this->productInDefaultWebsite($code, 'v.value IS NULL');
+    }
+
+    /**
+     * @return array{int,StoreInterface}
+     */
+    private function productWithDefault(string $code): array
+    {
+        return $this->productInDefaultWebsite($code, "TRIM(v.value) <> ''");
+    }
+
+    /**
+     * @return array{int,StoreInterface}
+     */
+    private function productInDefaultWebsite(string $code, string $valueCondition): array
+    {
+        $store = MagentoObjectManager::get()->get(StoreManagerInterface::class)->getDefaultStoreView();
+        if ($store === null) {
+            self::markTestSkipped('Needs a store view');
+        }
+        $resource = MagentoObjectManager::get()->get(ResourceConnection::class);
+        $connection = $resource->getConnection();
+        $link = $this->linkField();
+        $select = $connection->select()
+            ->from(['p' => $resource->getTableName('catalog_product_entity')], ['p.' . $link])
+            ->join(
+                ['w' => $resource->getTableName('catalog_product_website')],
+                $connection->quoteInto('w.product_id = p.entity_id AND w.website_id = ?', (int)$store->getWebsiteId()),
+                []
+            )
+            ->join(
+                ['s' => $resource->getTableName('eav_entity_attribute')],
+                $connection->quoteInto('s.attribute_set_id = p.attribute_set_id AND s.attribute_id = ?', $this->attributeId($code)),
+                []
+            )
+            ->joinLeft(
+                ['v' => $this->valueTable($code)],
+                sprintf('v.%1$s = p.%1$s AND v.store_id = 0 AND ', $link)
+                    . $connection->quoteInto('v.attribute_id = ?', $this->attributeId($code)),
+                []
+            )
+            ->joinLeft(
+                ['o' => $this->valueTable($code)],
+                sprintf('o.%1$s = p.%1$s AND o.store_id = %2$d AND ', $link, (int)$store->getId())
+                    . $connection->quoteInto('o.attribute_id = ?', $this->attributeId($code)),
+                []
+            )
+            ->where($valueCondition)
+            ->where('o.value_id IS NULL')
+            ->limit(1);
+        $productLink = (int)$connection->fetchOne($select);
+        if ($productLink === 0) {
+            self::markTestSkipped('Needs a product in the website of ' . $store->getCode() . ' for ' . $code);
+        }
+
+        return [$productLink, $store];
+    }
+
+    private function attributeId(string $code): int
+    {
+        return (int)MagentoObjectManager::get()->get(EavConfig::class)->getAttribute('catalog_product', $code)->getAttributeId();
+    }
+
+    private function valueTable(string $code): string
+    {
+        return (string)MagentoObjectManager::get()->get(EavConfig::class)->getAttribute('catalog_product', $code)->getBackendTable();
+    }
+
+    private function linkField(): string
+    {
+        return MagentoObjectManager::get()->get(MetadataPool::class)->getMetadata(ProductInterface::class)->getLinkField();
+    }
+
+    private function freshReport(): AttributeFillRateReport
+    {
+        return MagentoObjectManager::get()->create(AttributeFillRateReport::class);
     }
 
     private function report(): AttributeFillRateReport

@@ -28,4 +28,18 @@ final readonly class AttributeFillRateScope
     {
         return $this->storeId !== self::DEFAULT_STORE_ID;
     }
+
+    /**
+     * Equal for scopes that read the same products and values
+     */
+    public function key(): string
+    {
+        return implode('/', [
+            $this->storeId,
+            $this->websiteId,
+            $this->attributeSetId ?? '',
+            (int)$this->isOnlyEnabled,
+            (int)$this->isIncludingSystem,
+        ]);
+    }
 }

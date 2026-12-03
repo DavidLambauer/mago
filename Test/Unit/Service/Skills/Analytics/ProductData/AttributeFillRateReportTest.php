@@ -44,6 +44,38 @@ final class AttributeFillRateReportTest extends TestCase
     /** @var list<string> */
     private array $queries = [];
 
+    /** @var string entity_id on Magento Open Source and Mage-OS, row_id on Adobe Commerce with staging */
+    private string $linkField = 'entity_id';
+
+    /**
+     * PR #366 review: on Adobe Commerce a scheduled update is another catalog_product_entity row (row_id)
+     * with its own values. Only the version live now counts, or a future value reads as filled today.
+     */
+    #[Test]
+    public function onAdobeCommerceOnlyTheCurrentProductVersionCounts(): void
+    {
+        $this->linkField = 'row_id';
+
+        $this->report()->build(new AttributeFillRateScope(3, 2));
+
+        $counted = [$this->query('FROM `catalog_product_entity` AS `cpe`'), ...$this->valueQueries()];
+        foreach ($counted as $sql) {
+            self::assertStringContainsString('(cpe.created_in <= UNIX_TIMESTAMP())', $sql);
+            self::assertStringContainsString('(cpe.updated_in > UNIX_TIMESTAMP())', $sql);
+        }
+        self::assertStringContainsString('ON cpe.row_id = v.row_id', $this->valueQueries()[0]);
+    }
+
+    #[Test]
+    public function withoutStagingNoVersionFilterIsAdded(): void
+    {
+        $this->report()->build(new AttributeFillRateScope());
+
+        foreach ($this->queries as $sql) {
+            self::assertStringNotContainsString('created_in', $sql);
+        }
+    }
+
     #[Test]
     public function onlyProductsWhoseSetAndTypeCanHaveTheAttributeCount(): void
     {
@@ -273,7 +305,7 @@ final class AttributeFillRateReportTest extends TestCase
         });
 
         $metadata = $this->createStub(EntityMetadataInterface::class);
-        $metadata->method('getLinkField')->willReturn('entity_id');
+        $metadata->method('getLinkField')->willReturn($this->linkField);
         $metadataPool = $this->createStub(MetadataPool::class);
         $metadataPool->method('getMetadata')->willReturn($metadata);
 

@@ -41,6 +41,7 @@ use MagoAssistant\Mago\Service\Skills\Catalog\CategoryData\ScopedAttributeJoin;
 class AttributeFillRateReport
 {
     private const NO_IMAGE = 'no_selection';
+    private const ENTITY_ID = 'entity_id';
 
     public function __construct(
         private readonly ResourceConnection $resource,
@@ -218,6 +219,9 @@ class AttributeFillRateReport
 
     private function filterProducts(Select $select, AttributeFillRateScope $scope): void
     {
+        if ($this->linkField() !== self::ENTITY_ID) {
+            $this->onlyCurrentVersion($select);
+        }
         if ($scope->attributeSetId !== null) {
             $select->where('cpe.attribute_set_id = ?', $scope->attributeSetId);
         }
@@ -235,6 +239,15 @@ class AttributeFillRateReport
             $status = $this->attributeJoin->join($select, Product::ENTITY, 'status', 'cpe', $this->linkField(), $scope->storeId);
             $select->where($status . ' = ?', Status::STATUS_ENABLED);
         }
+    }
+
+    /**
+     * Adobe Commerce staging keeps every scheduled update as its own catalog_product_entity row, with
+     * created_in and updated_in as Unix timestamps. Only the row live now counts, as on the storefront.
+     */
+    private function onlyCurrentVersion(Select $select): void
+    {
+        $select->where('cpe.created_in <= UNIX_TIMESTAMP()')->where('cpe.updated_in > UNIX_TIMESTAMP()');
     }
 
     /**

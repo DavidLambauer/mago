@@ -195,6 +195,36 @@ final class AttributeFillRateActionTest extends TestCase
         );
     }
 
+    /**
+     * PR #366 review: after the answer the chat counts the export rows of the same call, which built the
+     * whole report a second time. One build per scope per request.
+     */
+    #[Test]
+    public function theSameScopeIsBuiltOncePerRequest(): void
+    {
+        $report = (new FakeAttributeFillRateReport())->withAttribute('color', 5, 10);
+        $action = $this->action($report);
+
+        $action->execute(['action' => 'attribute_fill_rate', 'limit' => 5], 1);
+        $action->countExportRows(['action' => 'attribute_fill_rate'], 1);
+        iterator_to_array($action->exportRows(['action' => 'attribute_fill_rate'], 1, 10), false);
+
+        self::assertCount(1, $report->scopes);
+    }
+
+    #[Test]
+    public function anotherScopeIsBuiltAgain(): void
+    {
+        $report = new FakeAttributeFillRateReport();
+        $action = $this->action($report);
+
+        $action->execute(['action' => 'attribute_fill_rate'], 1);
+        $action->execute(['action' => 'attribute_fill_rate', 'store' => 'nl'], 1);
+        $action->execute(['action' => 'attribute_fill_rate', 'only_enabled' => true], 1);
+
+        self::assertCount(3, $report->scopes);
+    }
+
     #[Test]
     public function theExportStopsAtTheRowsAskedFor(): void
     {

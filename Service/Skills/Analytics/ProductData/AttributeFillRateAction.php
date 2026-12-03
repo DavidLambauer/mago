@@ -24,6 +24,9 @@ class AttributeFillRateAction implements ExportableActionInterface
 {
     private const DEFAULT_LIMIT = 25;
 
+    /** @var array<string,FillReport> Reports built in this request, by scope */
+    private array $reports = [];
+
     public function __construct(
         private readonly AttributeFillRateReport $report,
         private readonly ActiveStores $activeStores
@@ -129,7 +132,7 @@ class AttributeFillRateAction implements ExportableActionInterface
             return ['error' => $resolved];
         }
 
-        $report = $this->report->build($resolved['scope']);
+        $report = $this->built($resolved['scope']);
         $rows = $this->leastFilledFirst($report['attributes']);
         $shown = array_slice($rows, 0, ResultLimit::fromParams($params, self::DEFAULT_LIMIT));
 
@@ -179,6 +182,17 @@ class AttributeFillRateAction implements ExportableActionInterface
     }
 
     /**
+     * The report for a scope, built once per request: after the answer the chat counts the export rows of
+     * the same call, and the download reads them again.
+     *
+     * @return FillReport
+     */
+    private function built(AttributeFillRateScope $scope): array
+    {
+        return $this->reports[$scope->key()] ??= $this->report->build($scope);
+    }
+
+    /**
      * @param array<array-key,mixed> $params
      * @return list<FillRow>
      */
@@ -186,7 +200,7 @@ class AttributeFillRateAction implements ExportableActionInterface
     {
         $resolved = $this->resolve($params);
 
-        return is_string($resolved) ? [] : $this->leastFilledFirst($this->report->build($resolved['scope'])['attributes']);
+        return is_string($resolved) ? [] : $this->leastFilledFirst($this->built($resolved['scope'])['attributes']);
     }
 
     /**
