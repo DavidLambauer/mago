@@ -108,7 +108,9 @@ class MissingImagesAction implements ActionInterface
             . 'image there. A product is listed once per reason, so it appears twice when its store views differ. '
             . 'product_count is the highest per-store count; the per-store counts are exact. Say whether only_live '
             . 'was on, and name the product type when type was given. When is_partial is true, say the table shows '
-            . 'part of the products. Only the catalog data is checked, not whether the image files are on disk.';
+            . 'part of the products, and that a row may not name every store view it is missing in, since each store '
+            . 'view is cut at the limit on its own. Only the catalog data is checked, not whether the image files '
+            . 'are on disk.';
     }
 
     public function execute(array $params, int $adminUserId): array
