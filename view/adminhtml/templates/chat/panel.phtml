@@ -28,7 +28,7 @@ $assistantName = $block->getAssistantName();
 $adminName = $block->getAdminFirstName();
 $hasAccess = $block->canUseAssistant();
 // Only rendered for an admin without access, next to the locked launcher it opens
-$lockedScript = <<<'JS'
+$lockedScript = <<<JS
 (function () {
     'use strict';
     var launcher = document.getElementById('mago-launcher-locked');
@@ -245,7 +245,7 @@ $configScript = 'window.MAGO_CONFIG = ' . /* @noEscape */ $block->getJsConfig() 
     . "window.MAGO_CONFIG.formKey = '" . $escaper->escapeJs($block->getFormKey()) . "';\n"
     . 'window.MAGO_CONFIG.skills = ' . /* @noEscape */ $block->getSkillsJson() . ";\n"
     . 'window.MAGO_CONFIG.commands = ' . /* @noEscape */ $block->getCommandsJson() . ";\n";
-$loaderScript = <<<'JS'
+$loaderScript = <<<JS
 // Magento applies requirejs mixins only to modules required after its "mixins" module has
 // wrapped require(), and this inline script can run before that. Loading it first is what lets
 // another module extend mago-ui (MagoUI.register() from a mixin, see docs/widgets.md). Without a
