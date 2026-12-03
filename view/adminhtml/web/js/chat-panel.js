@@ -493,16 +493,17 @@ define([
     const dock = qs('#mago-dock');
     if (dock) {
         const dockInput = qs('#mago-dock-input');
+        let dockVoice = null;
+        // The bar is hidden while the panel is open: its slash menu would keep catching the panel's keys,
+        // and a recording still running would keep writing into it out of sight
         const openFromDock = () => {
+            if (slashField === dockInput) hideSlashMenu();
+            if (dockVoice) dockVoice.cancel();
             openPanel();
             returnFocusTo = dockInput;
         };
-        let dockVoice = null;
         dock.addEventListener('submit', (e) => {
             e.preventDefault();
-            if (slashField === dockInput) hideSlashMenu();
-            // A recording still running would keep writing into the bar after its text was sent
-            if (dockVoice) dockVoice.cancel();
             const text = dockInput.value.trim();
             openFromDock();
             if (!text) {
@@ -847,7 +848,7 @@ define([
     }
 
     input.onkeydown = function(e) {
-        if (handleSlashKey(e, send)) return;
+        if (slashField === input && handleSlashKey(e, send)) return;
         if (e.keyCode === 13 && !e.shiftKey) { e.preventDefault(); send(); }
     };
     sendBtn.onclick = send;

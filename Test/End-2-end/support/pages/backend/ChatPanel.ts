@@ -120,6 +120,10 @@ export default class ChatPanel {
     return page.locator('#mago-dock-mic');
   }
 
+  chatBarOpenButton(page: Page): Locator {
+    return page.locator('#mago-dock-open');
+  }
+
   chatBarSlashItems(page: Page): Locator {
     return page.locator('#mago-dock-slash-menu .mago-slash-item');
   }

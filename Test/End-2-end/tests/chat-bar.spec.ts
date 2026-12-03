@@ -83,6 +83,24 @@ test.describe('Chat bar', () => {
     await expect(chatPanel.chatBarSlashItems(page)).toHaveCount(0);
     await expect(chatPanel.panel(page)).not.toHaveClass(/is-open/);
   });
+
+  test('it closes its slash menu when the panel opens from it', async ({page}) => {
+    await chatPanel.gotoDashboardWithChatBar(page);
+
+    await chatPanel.open(page);
+    await chatPanel.input(page).fill('Which products contain candle?');
+    await chatPanel.input(page).press('Escape');
+    await chatPanel.chatBarInput(page).click();
+    await chatPanel.chatBarInput(page).pressSequentially('/');
+    await expect(chatPanel.chatBarSlashItems(page).first()).toBeVisible();
+    await chatPanel.chatBarOpenButton(page).click();
+
+    await expect(chatPanel.chatBarSlashItems(page)).toHaveCount(0);
+    await chatPanel.input(page).press('Enter');
+
+    await expect(chatPanel.userMessages(page).first()).toContainText('Which products contain candle?');
+    await expect(chatPanel.chatBarInput(page)).toHaveValue('/');
+  });
 });
 
 test.describe('Chat bar voice input', () => {
@@ -139,5 +157,18 @@ test.describe('Chat bar voice input', () => {
     await expect(chatPanel.userMessages(page).first()).toContainText('Which products contain candle');
     expect((await speech.log(page)).aborted).toBe(1);
     await expect(chatPanel.chatBarInput(page)).toHaveValue('');
+  });
+
+  test('it stops recording when the panel opens from it', async ({page}) => {
+    await speech.rememberConsent(page);
+    await chatPanel.gotoDashboardWithChatBar(page);
+
+    await chatPanel.chatBarMicrophone(page).click();
+    await speech.hear(page, 'Which products');
+    await chatPanel.chatBarOpenButton(page).click();
+
+    await expect(chatPanel.panel(page)).toHaveClass(/is-open/);
+    expect((await speech.log(page)).aborted).toBe(1);
+    await expect(chatPanel.chatBarMicrophone(page)).toHaveAttribute('aria-pressed', 'false');
   });
 });
