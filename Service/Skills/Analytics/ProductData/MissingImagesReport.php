@@ -20,20 +20,20 @@ use MagoAssistant\Mago\Service\Skills\ResultLimit;
 /**
  * Issue #383: the products a store view shows without an image, where product_debug media_gallery
  * answers for one SKU at a time. A product counts when its gallery is empty, when every gallery
- * image is hidden in the store view, or when no image is set as its base image there: what
- * media_gallery flags for a single product.
+ * image is hidden in the store view, or when no image is set there for a role the store view's
+ * theme shows (#394, see ThemeImageRoles): what media_gallery flags for a single product.
  *
  * Only the database is read. Whether the files are still on disk is a stat per product, which is too
  * slow for a catalog.
  *
  * @phpstan-type ProductDetails array{sku:string,name:string,type:string,status:string,visibility:string}
- * @phpstan-type StoreResult array{count:int,reasons:array<int,string>}
+ * @phpstan-type StoreResult array{count:int,reasons:array<int,string>,missing_roles:array<int,list<string>>}
  */
 class MissingImagesReport
 {
     public const REASON_NO_GALLERY = 'no_gallery';
     public const REASON_ALL_DISABLED = 'all_disabled';
-    public const REASON_NO_BASE_IMAGE = 'no_base_image';
+    public const REASON_NO_ROLE_IMAGE = 'no_role_image';
 
     /**
      * What Magento stores for an image role that is deliberately left empty
@@ -57,25 +57,41 @@ class MissingImagesReport
      *
      * Only the listed products are fetched, so a large catalog never loads every id into memory.
      *
+     * @param list<string> $roles Image roles the store view's theme shows, see ThemeImageRoles
      * @param string|null $type Product type to check, every type when null
-     * @return StoreResult Count, and product id => reason for at most $limit products
+     * @return StoreResult Count, and product id => reason for at most $limit products, with the roles
+     *     that have no image for those that show images
      */
-    public function forStore(int $storeId, int $websiteId, bool $onlyLive, ?string $type, int $limit): array
-    {
-        // A store view without its own base image, gallery, status or visibility values shows the
+    public function forStore(
+        int $storeId,
+        int $websiteId,
+        array $roles,
+        bool $onlyLive,
+        ?string $type,
+        int $limit
+    ): array {
+        // A store view without its own image role, gallery, status or visibility values shows the
         // default scope ones, so those of one website share one result: the scan is the expensive part.
-        $scopeStoreId = $this->hasOwnValues($storeId, $onlyLive) ? $storeId : 0;
+        $scopeStoreId = $this->hasOwnValues($storeId, $roles, $onlyLive) ? $storeId : 0;
         $limit = max(1, min($limit, ResultLimit::MAX));
         // The website only narrows the live products; every product is the same list in each of them
-        $key = implode('/', [$onlyLive ? $websiteId : 0, (int)$onlyLive, $scopeStoreId, (string)$type, $limit]);
+        $key = implode('/', [
+            $onlyLive ? $websiteId : 0,
+            (int)$onlyLive,
+            $scopeStoreId,
+            implode(',', $roles),
+            (string)$type,
+            $limit,
+        ]);
 
-        return $this->results[$key] ??= $this->scan($scopeStoreId, $websiteId, $onlyLive, $type, $limit);
+        return $this->results[$key] ??= $this->scan($scopeStoreId, $websiteId, $roles, $onlyLive, $type, $limit);
     }
 
     /**
+     * @param list<string> $roles
      * @return StoreResult
      */
-    private function scan(int $storeId, int $websiteId, bool $onlyLive, ?string $type, int $limit): array
+    private function scan(int $storeId, int $websiteId, array $roles, bool $onlyLive, ?string $type, int $limit): array
     {
         $connection = $this->resource->getConnection();
         $select = $connection->select()
@@ -83,21 +99,27 @@ class MissingImagesReport
             ->order('cpe.sku ASC');
 
         $linkField = $this->linkField();
-        $baseImage = $this->attributeJoin->join($select, Product::ENTITY, 'image', 'cpe', $linkField, $storeId);
+        /** @var array<string,string> $noImage role => SQL condition: no image is set for it */
+        $noImage = [];
+        foreach ($roles as $role) {
+            $noImage[$role] = sprintf(
+                '(%1$s IS NULL OR %1$s IN (%2$s))',
+                $this->attributeJoin->join($select, Product::ENTITY, $role, 'cpe', $linkField, $storeId),
+                $connection->quote(['', self::NO_IMAGE])
+            );
+        }
         $shownImage = $this->hasImage($storeId);
-        $select->columns(['reason' => new \Zend_Db_Expr(sprintf(
-            'CASE WHEN NOT %s THEN %s WHEN NOT %s THEN %s ELSE %s END',
-            $this->hasImage(null),
-            $connection->quote(self::REASON_NO_GALLERY),
-            $shownImage,
-            $connection->quote(self::REASON_ALL_DISABLED),
-            $connection->quote(self::REASON_NO_BASE_IMAGE)
-        ))])->where(sprintf(
-            'NOT %1$s OR %2$s IS NULL OR %2$s IN (%3$s)',
-            $shownImage,
-            $baseImage,
-            $connection->quote(['', self::NO_IMAGE])
-        ));
+        $select->columns([
+            'reason' => new \Zend_Db_Expr(sprintf(
+                'CASE WHEN NOT %s THEN %s WHEN NOT %s THEN %s ELSE %s END',
+                $this->hasImage(null),
+                $connection->quote(self::REASON_NO_GALLERY),
+                $shownImage,
+                $connection->quote(self::REASON_ALL_DISABLED),
+                $connection->quote(self::REASON_NO_ROLE_IMAGE)
+            )),
+            'missing_roles' => new \Zend_Db_Expr($this->missingRoles($noImage)),
+        ])->where(implode(' OR ', ['NOT ' . $shownImage, ...array_values($noImage)]));
 
         if ($type !== null) {
             $select->where('cpe.type_id = ?', $type);
@@ -110,11 +132,40 @@ class MissingImagesReport
         $count->reset(Select::COLUMNS)->reset(Select::ORDER)->columns(['count' => new \Zend_Db_Expr('COUNT(*)')]);
 
         $reasons = [];
-        foreach ($connection->fetchPairs($select->limit($limit)) as $productId => $reason) {
-            $reasons[(int)$productId] = (string)$reason;
+        $missingRoles = [];
+        foreach ($connection->fetchAll($select->limit($limit)) as $row) {
+            $productId = (int)$row['entity_id'];
+            $reasons[$productId] = (string)$row['reason'];
+            if ($reasons[$productId] === self::REASON_NO_ROLE_IMAGE) {
+                $missingRoles[$productId] = explode(',', (string)$row['missing_roles']);
+            }
         }
 
-        return ['count' => (int)$connection->fetchOne($count), 'reasons' => $reasons];
+        return [
+            'count' => (int)$connection->fetchOne($count),
+            'reasons' => $reasons,
+            'missing_roles' => $missingRoles,
+        ];
+    }
+
+    /**
+     * SQL expression: the roles without an image, comma separated
+     *
+     * @param array<string,string> $noImage Role => SQL condition that no image is set for it
+     */
+    private function missingRoles(array $noImage): string
+    {
+        if ($noImage === []) {
+            return "''";
+        }
+
+        $connection = $this->resource->getConnection();
+        $roles = [];
+        foreach ($noImage as $role => $condition) {
+            $roles[] = sprintf('CASE WHEN %s THEN %s END', $condition, $connection->quote($role));
+        }
+
+        return sprintf("CONCAT_WS(',', %s)", implode(', ', $roles));
     }
 
     /**
@@ -160,12 +211,14 @@ class MissingImagesReport
     }
 
     /**
-     * Whether what the store view shows can differ from the default scope: its own base image or
+     * Whether what the store view shows can differ from the default scope: its own image role or
      * gallery values, or for the live products its own status or visibility values.
+     *
+     * @param list<string> $roles
      */
-    private function hasOwnValues(int $storeId, bool $onlyLive): bool
+    private function hasOwnValues(int $storeId, array $roles, bool $onlyLive): bool
     {
-        if ($this->attributeJoin->hasStoreValues(Product::ENTITY, ['image'], $storeId)
+        if ($this->attributeJoin->hasStoreValues(Product::ENTITY, $roles, $storeId)
             || ($onlyLive && $this->attributeJoin->hasStoreValues(Product::ENTITY, ['status', 'visibility'], $storeId))
         ) {
             return true;
