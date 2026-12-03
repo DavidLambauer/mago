@@ -95,7 +95,7 @@ class GetBySkuAction implements ActionInterface
             $customAttributes[$attr['attribute_code']] = $attr['value'];
         }
 
-        return $this->product($result, $customAttributes) + $this->links($result);
+        return $this->links($result) + $this->product($result, $customAttributes);
     }
 
     /**
@@ -124,7 +124,8 @@ class GetBySkuAction implements ActionInterface
 
     /**
      * The product id and its edit page, so the model can link the product directly or hand the id to
-     * admin_navigator. Nothing when the API returned no id.
+     * admin_navigator. Nothing when the API returned no id. They go first in the result: a result over
+     * the size cap keeps only its beginning, and a long description must not push them out.
      *
      * @param array<string,mixed> $result
      * @return array{id?:int,admin_url?:string}

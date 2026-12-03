@@ -33,6 +33,24 @@ final class GetBySkuActionTest extends TestCase
     }
 
     /**
+     * A tool result over the size cap keeps only its beginning. A long description must not push the
+     * id and the edit link out of what reaches the model (PR #371 review).
+     */
+    #[Test]
+    public function theLinksComeBeforeTheProductFields(): void
+    {
+        $action = $this->action([
+            'id' => 1234,
+            'sku' => 'MH02-S-Red',
+            'custom_attributes' => [['attribute_code' => 'description', 'value' => str_repeat('<p>Long</p>', 2000)]],
+        ]);
+
+        $result = $action->execute(['query' => 'MH02-S-Red'], self::ADMIN_USER_ID);
+
+        self::assertSame(['id', 'admin_url', 'sku'], array_slice(array_keys($result), 0, 3));
+    }
+
+    /**
      * With the id the model can also ask admin_navigator for a direct link (entity_type + entity_id).
      */
     #[Test]

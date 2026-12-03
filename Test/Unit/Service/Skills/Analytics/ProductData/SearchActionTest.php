@@ -77,6 +77,18 @@ class SearchActionTest extends TestCase
         self::assertArrayNotHasKey('searchCriteria[filter_groups][1][filters][0][field]', $payload);
     }
 
+    /**
+     * "_" is common in SKUs and "%" can be typed; both are LIKE wildcards, so WS_12 matched WS-12 too.
+     */
+    #[Test]
+    public function likeWildcardsInTheQueryAreMatchedLiterally(): void
+    {
+        $this->action(['items' => [], 'total_count' => 0])->execute(['query' => 'WS_12 100%'], self::ADMIN_USER_ID);
+
+        $payload = $this->apiClient->callsOf(FakeInternalApiClient::GET)[0]['payload'];
+        self::assertSame(['%WS\_12 100\%%', '%WS\_12 100\%%'], array_column($this->filtersOfFirstGroup($payload), 1));
+    }
+
     #[Test]
     public function theExportCountMatchesOnSkuToo(): void
     {

@@ -187,14 +187,17 @@ class SearchAction implements ExportableActionInterface
     }
 
     /**
-     * One filter group, so the name and SKU conditions are ORed
+     * One filter group, so the name and SKU conditions are ORed. The query's own LIKE wildcards are
+     * escaped: "_" is common in SKUs and must not match any character.
      *
      * @return list<list<array<string, string>>>
      */
     private function nameOrSkuFilter(string $query): array
     {
+        $value = '%' . addcslashes($query, '%_\\') . '%';
+
         return [array_map(
-            static fn (string $field): array => ['field' => $field, 'value' => '%' . $query . '%', 'condition_type' => 'like'],
+            static fn (string $field): array => ['field' => $field, 'value' => $value, 'condition_type' => 'like'],
             ['name', 'sku']
         )];
     }
