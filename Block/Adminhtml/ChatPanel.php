@@ -170,6 +170,8 @@ class ChatPanel extends Template
             'Delete conversation: %1',
             '%1 suggestions. Use up and down to choose, Enter to insert.',
             '1 suggestion. Press Enter to insert.',
+            '%1 skills. Use up and down to choose, Tab to insert.',
+            '1 skill. Press Tab to insert.',
             'Table',
             '%1 replied: %2',
             'Waiting for your confirmation.',

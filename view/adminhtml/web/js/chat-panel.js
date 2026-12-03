@@ -91,10 +91,17 @@ define([
     var conversationId = null;
     var busy = false;
     var showingHistory = false;
+    var NO_INLINE_SLASH = -1;
+    var INLINE_SLASH_PATTERN = /(^|\s)\/([^\s\/]*)$/;
+    var SLASH_WORD_REST_PATTERN = /^[^\s\/]*/;
+    var NO_HIGHLIGHT = -1;
     var slashActive = false;
     var slashMenuNode = null;
     var announcedSlashCount = null;
     var slashIndex = 0;
+    var inlineSlashStart = NO_INLINE_SLASH;
+    var inlineSlashEnd = NO_INLINE_SLASH;
+    var isOpenedFromSkillsHint = false;
     var filteredItems = [];
     var SS_KEY_OPEN = 'mago_open';
     var SS_KEY_CONV = 'mago_conv';
@@ -554,6 +561,9 @@ define([
     });
 
     function matchesSlashItem(item, q) {
+        // A command only runs as the whole message, so mid-sentence the menu offers skills only,
+        // matched on their name: a path like /checkout in a question would otherwise hit a description.
+        if (isInlineSlash()) return item.type === 'skill' && item.full.indexOf(q) !== -1;
         if (!q) return true;
         if (item.type === 'command') {
             // Once arguments follow the command the entry drops out, so Enter sends instead of completing.
@@ -569,7 +579,7 @@ define([
             hideSlashMenu();
             return;
         }
-        slashIndex = 0;
+        slashIndex = hasHighlightOnOpen() ? 0 : NO_HIGHLIGHT;
         slashActive = true;
         slashMenu.innerHTML = '';
         // S14 skill menu: one row per entry with its risk colour. Commands and skills
@@ -588,18 +598,43 @@ define([
                     group: hasCommands && hasSkills ? (item.type === 'command' ? 'Commands' : 'Skills') : null
                 };
             }),
+            activeIndex: slashIndex,
             onSelect: function(entry, i) { selectSlashItem(filteredItems[i]); }
         });
         slashMenu.appendChild(slashMenuNode);
         slashMenu.classList.add('is-visible');
         input.setAttribute('aria-controls', slashMenuNode.magoListId);
-        input.setAttribute('aria-activedescendant', slashMenuNode.magoItems[0].id);
+        if (isHighlighted()) {
+            input.setAttribute('aria-activedescendant', slashMenuNode.magoItems[slashIndex].id);
+        } else {
+            input.removeAttribute('aria-activedescendant');
+        }
         if (filteredItems.length !== announcedSlashCount) {
             announcedSlashCount = filteredItems.length;
-            announce(filteredItems.length === 1
-                ? t('1 suggestion. Press Enter to insert.')
-                : t('%1 suggestions. Use up and down to choose, Enter to insert.', filteredItems.length));
+            announce(slashMenuAnnouncement());
         }
+    }
+
+    // Mid-sentence a /word is often a path ("404s on /customer"), so Enter keeps sending until the
+    // admin picks a row with the arrow keys; Tab and a click still insert. The skills hint is a
+    // request to pick, so its menu starts on the first row.
+    function hasHighlightOnOpen() {
+        return !isInlineSlash() || isOpenedFromSkillsHint;
+    }
+
+    function isHighlighted() {
+        return slashIndex !== NO_HIGHLIGHT;
+    }
+
+    function slashMenuAnnouncement() {
+        if (!isHighlighted()) {
+            return filteredItems.length === 1
+                ? t('1 skill. Press Tab to insert.')
+                : t('%1 skills. Use up and down to choose, Tab to insert.', filteredItems.length);
+        }
+        return filteredItems.length === 1
+            ? t('1 suggestion. Press Enter to insert.')
+            : t('%1 suggestions. Use up and down to choose, Enter to insert.', filteredItems.length);
     }
 
 
@@ -644,6 +679,9 @@ define([
 
     function hideSlashMenu() {
         slashActive = false;
+        inlineSlashStart = NO_INLINE_SLASH;
+        inlineSlashEnd = NO_INLINE_SLASH;
+        isOpenedFromSkillsHint = false;
         slashMenuNode = null;
         announcedSlashCount = null;
         slashMenu.classList.remove('is-visible');
@@ -653,12 +691,28 @@ define([
     }
 
     function selectSlashItem(item) {
-        input.value = item.type === 'command'
-            ? '/' + item.full + ' '
-            : 'Use the ' + item.skill.name + ' skill to ';
+        if (isInlineSlash()) {
+            insertSkillAtSlash(item.skill);
+        } else {
+            input.value = item.type === 'command'
+                ? '/' + item.full + ' '
+                : 'Use the ' + item.skill.name + ' skill to ';
+        }
         autoGrow();
         hideSlashMenu();
         input.focus();
+    }
+
+    function isInlineSlash() {
+        return inlineSlashStart !== NO_INLINE_SLASH;
+    }
+
+    // "Make sure to use /conf" becomes "Make sure to use the config_writer skill ", the rest stays, wherever the caret went.
+    function insertSkillAtSlash(skill) {
+        var reference = 'the ' + skill.name + ' skill ';
+        input.value = input.value.substring(0, inlineSlashStart) + reference + input.value.substring(inlineSlashEnd);
+        var newCaret = inlineSlashStart + reference.length;
+        input.setSelectionRange(newCaret, newCaret);
     }
 
     // The input already holds a complete command ("/cache flush") or a bare command name
@@ -707,15 +761,47 @@ define([
         var v = input.value;
         sendBtn.classList.toggle('is-idle', !v.trim());
         updatePrivacyHint(v);
-        if (v.charAt(0) === '/') {
-            var filter = v.substring(1);
-            showSlashMenu(filter);
-        } else {
-            hideSlashMenu();
+        if (isStartOfMessageSlash(v)) {
+            inlineSlashStart = NO_INLINE_SLASH;
+            showSlashMenu(v.replace(/^\s+/, '').substring(1));
+            return;
         }
+        var caret = input.selectionStart;
+        var inlineSlash = INLINE_SLASH_PATTERN.exec(v.substring(0, caret));
+        if (!inlineSlash) {
+            hideSlashMenu();
+            return;
+        }
+        // The /word runs on past the caret when the admin corrects a letter inside it.
+        var wordRest = SLASH_WORD_REST_PATTERN.exec(v.substring(caret))[0];
+        inlineSlashStart = inlineSlash.index + inlineSlash[1].length;
+        inlineSlashEnd = caret + wordRest.length;
+        showSlashMenu(inlineSlash[2] + wordRest);
     });
 
+    // send() trims the message, so " /cache flush" still runs as a command.
+    function isStartOfMessageSlash(value) {
+        return value.replace(/^\s+/, '').charAt(0) === '/';
+    }
+
+    // #359: the "/ for skills" hint on the welcome screen types the / for the admin: on its own
+    // in an empty input, after the question otherwise, so the picked skill lands at the end of it.
+    var skillsHint = qs('#mago-skills-hint');
+    if (skillsHint) {
+        skillsHint.onclick = function() {
+            var question = input.value.replace(/\s+$/, '');
+            if (!isStartOfMessageSlash(question)) {
+                input.value = question === '' ? '/' : question + ' /';
+            }
+            isOpenedFromSkillsHint = true;
+            input.focus();
+            input.setSelectionRange(input.value.length, input.value.length);
+            input.dispatchEvent(new Event('input'));
+        };
+    }
+
     input.onkeydown = function(e) {
+        if (slashActive && e.keyCode === 13 && !isHighlighted()) hideSlashMenu(); // enter with no row picked sends, see hasHighlightOnOpen
         if (slashActive) {
             if (e.keyCode === 38) { // up
                 e.preventDefault();
@@ -737,7 +823,7 @@ define([
             }
             if (e.keyCode === 13 || e.keyCode === 9) { // enter or tab
                 e.preventDefault();
-                if (filteredItems[slashIndex]) selectSlashItem(filteredItems[slashIndex]);
+                selectSlashItem(filteredItems[isHighlighted() ? slashIndex : 0]);
                 return;
             }
             if (e.keyCode === 27) { // escape
