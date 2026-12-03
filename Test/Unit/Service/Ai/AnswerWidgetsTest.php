@@ -68,6 +68,15 @@ final class AnswerWidgetsTest extends TestCase
     }
 
     #[Test]
+    public function itKeepsRatesComparedWithEachOtherOnTheDefaultScale(): void
+    {
+        $section = $this->answerWidgets()->toPromptSection();
+
+        self::assertStringContainsString('"valueText":"5.8%"', $section);
+        self::assertStringContainsString('keep the default scale', $section);
+    }
+
+    #[Test]
     public function everyExampleShapeIsValidJson(): void
     {
         $section = $this->answerWidgets()->toPromptSection();
