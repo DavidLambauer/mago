@@ -416,6 +416,7 @@
                 <item name="count" xsi:type="object">MagoAssistant\Mago\Service\Skills\Analytics\ProductData\CountAction</item>
                 <item name="low_stock" xsi:type="object">MagoAssistant\Mago\Service\Skills\Analytics\ProductData\LowStockAction</item>
                 <item name="attribute_fill_rate" xsi:type="object">MagoAssistant\Mago\Service\Skills\Analytics\ProductData\AttributeFillRateAction</item>
+                <item name="missing_images" xsi:type="object">MagoAssistant\Mago\Service\Skills\Analytics\ProductData\MissingImagesAction</item>
             </argument>
         </arguments>
     </type>

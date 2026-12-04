@@ -1322,6 +1322,7 @@ class ChatService implements ChatServiceInterface
             'sales_data.revenue_summary' => 'Calculating revenue...',
             'product_data.search' => 'Searching products...',
             'product_data.low_stock' => 'Checking low stock...',
+            'product_data.missing_images' => 'Finding products without images...',
             'product_data.get_by_sku' => 'Fetching product...',
             'product_data.attribute_fill_rate' => 'Checking attribute fill rates...',
             'category_data.empty_categories' => 'Finding empty categories...',
