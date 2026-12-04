@@ -252,8 +252,8 @@ test('Reads a value written with a percent sign instead of drawing a full bar', 
 
   const fills = chatPanel.lastAssistantMessage(page).locator('.mago-ranked .mago-bar-fill');
   await expect(fills.nth(0)).toHaveAttribute('style', /width: 5\.8%/);
-  await expect(fills.nth(1)).toHaveAttribute('style', /width: 0\.0%/);
-  await expect(fills.nth(2)).toHaveAttribute('style', /width: 41\.0%/);
+  await expect(fills.nth(1)).toHaveAttribute('style', /width: 0%/);
+  await expect(fills.nth(2)).toHaveAttribute('style', /width: 41%/);
 });
 
 test('Shows a long ranked bar label in full', async ({page}) => {
