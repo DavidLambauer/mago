@@ -256,7 +256,17 @@ test('Reads a value written with a percent sign instead of drawing a full bar', 
   await expect(fills.nth(2)).toHaveAttribute('style', /width: 41%/);
 });
 
-test('Shows a long ranked bar label in full', async ({page}) => {
+test('Reads a max written with a percent sign like a number', async ({page}) => {
+  await chatMock.install(page, widgetAnswer({...fillRate, max: '100%'}));
+  await chatPanel.openOnDashboard(page);
+
+  await chatPanel.askAndAwaitReply(page, 'Which attributes are populated for the least number of SKUs?');
+
+  const fill = chatPanel.lastAssistantMessage(page).locator('.mago-ranked .mago-bar-fill').first();
+  await expect(fill).toHaveAttribute('style', /width: 5\.8%/);
+});
+
+test('Shows a long ranked bar label in full',async ({page}) => {
   await chatMock.install(page, widgetAnswer(fillRate));
   await chatPanel.openOnDashboard(page);
 

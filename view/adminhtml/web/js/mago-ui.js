@@ -603,7 +603,7 @@ define(['MagoAssistant_Mago/js/safe-url'], function (safeUrl) {
         var items = opts.items || [];
         var values = items.map(function (i) { return numberOf(i.value); });
         var largest = maxOf(values);
-        var given = Number(opts.max);
+        var given = numberOf(opts.max);
         var max = isFinite(given) && given > 0 ? Math.max(given, largest) : largest;
         return card('mago-ranked', [
             caption(opts.label),
