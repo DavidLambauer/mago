@@ -10,6 +10,21 @@ define([
 ], function (text, createTranslator, navigateIntent, createSessionLog, createConfirmText, createVoiceInput, markdownRenderer, vaultTokens) {
     'use strict';
 
+    /**
+     * Builds one chat: wires the conversation markup found under options.root to the endpoints in
+     * options.config, using the widget builders in options.ui.
+     *
+     * @param {{root: (Document|Element), config: Object, ui: Object}} options
+     *   root    where the chat's elements (#mago-messages, #mago-input, ...) are looked up
+     *   config  what the server publishes as window.MAGO_CONFIG
+     *   ui      the mago-ui module (window.MagoUI)
+     *
+     * The body is not re-indented, so that the diff of the move from chat-panel.js stays
+     * reviewable (git diff -w shows only the changes that matter).
+     */
+    return function createChat(options) {
+    var root = options.root;
+
     var isPlainObject = text.isPlainObject;
     var esc = text.esc;
     var skillTitle = text.skillTitle;
@@ -20,7 +35,7 @@ define([
     var previewValue = text.previewValue;
     var confirmValuePreviewLength = text.confirmValuePreviewLength;
 
-    var config = window.MAGO_CONFIG;
+    var config = options.config;
     var storeNavigateIntent = navigateIntent.store;
     var takeStoredNavigateIntent = navigateIntent.take;
     var isExpiredNavigateIntent = navigateIntent.isExpired;
@@ -62,7 +77,7 @@ define([
     };
     var commands = config.commands || [];
     // Widget and skill-card builders (js/mago-ui.js); loaded before this file by panel.phtml.
-    var UI = window.MagoUI;
+    var UI = options.ui;
     // A ```mago fenced block holds a widget spec ({"type": "stat", ...} or a
     // list of them) and renders as the matching widget. While the block is
     // still streaming in, the JSON is incomplete and a skeleton holds its place;
@@ -296,7 +311,7 @@ define([
         } catch(e) {}
     }
 
-    function qs(s) { return document.querySelector(s); }
+    function qs(s) { return root.querySelector(s); }
     var toggle = qs('#mago-toggle');
     var chat = qs('#mago-chat');
     var msgs = qs('#mago-messages');
@@ -1626,7 +1641,7 @@ define([
     // fetching while a page renders would put someone else's server in the path of all of them, and
     // firing on load would cost a request on every page view for a section most of them never show.
     function loadAddons() {
-        var host = document.getElementById('mago-addons');
+        var host = qs('#mago-addons');
         if (addonsAsked || !host || !config.addonsUrl || !chat.classList.contains('is-open')) {
             return;
         }
@@ -2306,4 +2321,5 @@ define([
             openPanel();
         }
     } catch(e) {}
+    };
 });
