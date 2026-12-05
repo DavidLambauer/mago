@@ -92,8 +92,8 @@ The returned API:
 | --- | --- | --- |
 | `title` | `{title}` | A conversation was loaded (empty when the welcome state is shown) |
 | `stream-end` | `{conversationId}` | A turn finished, failed to connect, or a confirmed action finished |
-| `confirmation-pending` | `{messageId, conversationId}` | A confirmation card appeared. `messageId` is `null` for a card that arrived in a stream, because the id is only known once the stream has ended |
-| `confirmation-resolved` | `{messageId, outcome}` | `outcome` is `confirmed`, `failed` or `rejected` |
+| `confirmation-pending` | `{messageId, conversationId}` | A confirmation card appeared |
+| `confirmation-resolved` | `{messageId, outcome}` | `outcome` is `confirmed`, `failed`, `rejected`, or `superseded` when a newer message replaced the card before it was answered |
 | `state` | `{}` | Something a shell stores across page loads may have changed |
 
 A listener that throws never changes what the chat does: each runs on its own, and the error is
