@@ -15,6 +15,7 @@ use MagoAssistant\Mago\Service\Skills\Analytics\ProductData\AttributeFillRateAct
 use MagoAssistant\Mago\Service\Skills\Analytics\ProductData\MissingImagesAction;
 use MagoAssistant\Mago\Service\Skills\Analytics\ProductData\MissingImagesReport;
 use MagoAssistant\Mago\Service\Skills\Catalog\CategoryData\ActiveStores;
+use MagoAssistant\Mago\Service\Store\ThemeImageRoles;
 use MagoAssistant\Mago\Service\Url\EntityRouteMap;
 use MagoAssistant\Mago\Service\Url\SecureAdminUrl;
 use MagoAssistant\Mago\Test\Unit\Fakes\FakeAttributeFillRateReport;
@@ -30,6 +31,18 @@ final class MissingImagesActionTest extends TestCase
 
     /** @var list<array{list<int>,int}> product ids and store id per details call */
     private array $detailCalls = [];
+
+    /** @var list<int> Store views the details stub shows every product as disabled in */
+    private array $disabledIn = [];
+
+    /** @var array<int,list<string>> Image roles of the theme per store view */
+    private array $themeRoles = [1 => ThemeImageRoles::DEFAULT_ROLES, 2 => ThemeImageRoles::DEFAULT_ROLES];
+
+    /** @var array<int,list<string>> Store id => the roles the report was asked to check */
+    private array $checkedRoles = [];
+
+    /** @var array<int,array<int,list<string>>> Store id => product id => roles the report finds without an image */
+    private array $missingRoles = [];
 
     #[Test]
     public function aProductMissingImagesInSeveralStoreViewsIsListedOnce(): void
@@ -56,17 +69,99 @@ final class MissingImagesActionTest extends TestCase
     {
         $result = $this->action([
             1 => [7 => MissingImagesReport::REASON_ALL_DISABLED],
-            2 => [7 => MissingImagesReport::REASON_NO_BASE_IMAGE],
+            2 => [7 => MissingImagesReport::REASON_NO_ROLE_IMAGE],
         ])->execute(['action' => 'missing_images'], 1);
 
         self::assertSame(1, $result['product_count']);
         self::assertSame(
             [
                 [MissingImagesReport::REASON_ALL_DISABLED, 'default'],
-                [MissingImagesReport::REASON_NO_BASE_IMAGE, 'nl'],
+                [MissingImagesReport::REASON_NO_ROLE_IMAGE, 'nl'],
             ],
             array_map(static fn (array $row): array => [$row['reason'], $row['missing_in_stores']], $result['products'])
         );
+    }
+
+    /**
+     * #393: enabled in nl, disabled in default. A row listed for nl only shows the product the way nl
+     * does, not the way the first checked store view does.
+     */
+    #[Test]
+    public function aRowShowsTheProductTheWayTheFirstStoreViewItIsListedForDoes(): void
+    {
+        $this->disabledIn = [1];
+
+        $result = $this->action([
+            1 => [8 => MissingImagesReport::REASON_NO_GALLERY],
+            2 => [
+                7 => MissingImagesReport::REASON_NO_GALLERY,
+                8 => MissingImagesReport::REASON_NO_GALLERY,
+            ],
+        ])->execute(['action' => 'missing_images'], 1);
+
+        self::assertSame(
+            [['SKU-8', 'default, nl', 'disabled'], ['SKU-7', 'nl', 'enabled']],
+            array_map(
+                static fn (array $row): array => [$row['sku'], $row['missing_in_stores'], $row['status']],
+                $result['products']
+            )
+        );
+        self::assertSame([[[8], 1], [[7], 2]], $this->detailCalls);
+    }
+
+    /**
+     * #394: a Hyvä store view whose theme shows its main image from a role of its own is checked on it
+     */
+    #[Test]
+    public function eachStoreViewIsCheckedOnTheImageRolesOfItsTheme(): void
+    {
+        $this->themeRoles[2] = ['main_image', 'small_image', 'thumbnail'];
+
+        $result = $this->action([])->execute(['action' => 'missing_images'], 1);
+
+        self::assertSame([1 => ThemeImageRoles::DEFAULT_ROLES, 2 => $this->themeRoles[2]], $this->checkedRoles);
+        self::assertSame(
+            ['image, small_image, thumbnail', 'main_image, small_image, thumbnail'],
+            array_column($result['stores'], 'image_roles')
+        );
+    }
+
+    #[Test]
+    public function aProductMissingOtherRolesInAnotherStoreViewGetsItsOwnRow(): void
+    {
+        $this->missingRoles = [1 => [7 => ['thumbnail']], 2 => [7 => ['small_image', 'thumbnail']]];
+
+        $result = $this->action([
+            1 => [7 => MissingImagesReport::REASON_NO_ROLE_IMAGE],
+            2 => [7 => MissingImagesReport::REASON_NO_ROLE_IMAGE],
+        ])->execute(['action' => 'missing_images'], 1);
+
+        self::assertSame(1, $result['product_count']);
+        self::assertSame(
+            [
+                [MissingImagesReport::REASON_NO_ROLE_IMAGE, 'thumbnail', 'default'],
+                [MissingImagesReport::REASON_NO_ROLE_IMAGE, 'small_image, thumbnail', 'nl'],
+            ],
+            array_map(
+                static fn (array $row): array => [$row['reason'], $row['missing_roles'], $row['missing_in_stores']],
+                $result['products']
+            )
+        );
+    }
+
+    #[Test]
+    public function aProductMissingTheSameRolesInSeveralStoreViewsIsListedOnce(): void
+    {
+        $this->missingRoles = [1 => [7 => ['small_image']], 2 => [7 => ['small_image']]];
+
+        $result = $this->action([
+            1 => [7 => MissingImagesReport::REASON_NO_ROLE_IMAGE],
+            2 => [7 => MissingImagesReport::REASON_NO_ROLE_IMAGE],
+        ])->execute(['action' => 'missing_images'], 1);
+
+        self::assertCount(1, $result['products']);
+        self::assertSame('small_image', $result['products'][0]['missing_roles']);
+        self::assertSame('default, nl', $result['products'][0]['missing_in_stores']);
     }
 
     /**
@@ -160,8 +255,8 @@ final class MissingImagesActionTest extends TestCase
     {
         $result = $this->action([1 => [
             7 => MissingImagesReport::REASON_NO_GALLERY,
-            8 => MissingImagesReport::REASON_NO_BASE_IMAGE,
-            9 => MissingImagesReport::REASON_NO_BASE_IMAGE,
+            8 => MissingImagesReport::REASON_NO_ROLE_IMAGE,
+            9 => MissingImagesReport::REASON_NO_ROLE_IMAGE,
         ]])->execute(['action' => 'missing_images', 'limit' => 2], 1);
 
         self::assertSame(3, $result['product_count']);
@@ -276,13 +371,19 @@ final class MissingImagesActionTest extends TestCase
             function (
                 int $storeId,
                 int $websiteId,
+                array $roles,
                 bool $onlyLive,
                 ?string $type,
                 int $limit
             ) use ($reasonsByStore): array {
                 $this->calls[] = [$storeId, $websiteId, $onlyLive, $type, $limit];
+                $this->checkedRoles[$storeId] = $roles;
                 $reasons = $reasonsByStore[$storeId] ?? [];
-                return ['count' => count($reasons), 'reasons' => array_slice($reasons, 0, $limit, true)];
+                return [
+                    'count' => count($reasons),
+                    'reasons' => array_slice($reasons, 0, $limit, true),
+                    'missing_roles' => $this->missingRoles[$storeId] ?? [],
+                ];
             }
         );
         $report->method('details')->willReturnCallback(function (array $productIds, int $storeId): array {
@@ -293,7 +394,7 @@ final class MissingImagesActionTest extends TestCase
                     'sku' => 'SKU-' . $id,
                     'name' => 'Product ' . $id,
                     'type' => 'simple',
-                    'status' => 'enabled',
+                    'status' => in_array($storeId, $this->disabledIn, true) ? 'disabled' : 'enabled',
                     'visibility' => 'Catalog, Search',
                 ];
             }
@@ -318,7 +419,16 @@ final class MissingImagesActionTest extends TestCase
             static fn (string $route, array $params): string => $route . '/id/' . $params['id']
         );
 
-        return new MissingImagesAction($report, new ActiveStores($storeManager), $productTypes, $secureAdminUrl);
+        $imageRoles = $this->createStub(ThemeImageRoles::class);
+        $imageRoles->method('forStore')->willReturnCallback(fn (int $storeId): array => $this->themeRoles[$storeId]);
+
+        return new MissingImagesAction(
+            $report,
+            new ActiveStores($storeManager),
+            $productTypes,
+            $secureAdminUrl,
+            $imageRoles
+        );
     }
 
     private function store(int $id, string $code, int $websiteId, bool $active): Store

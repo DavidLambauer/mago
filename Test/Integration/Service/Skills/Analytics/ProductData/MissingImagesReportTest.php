@@ -16,6 +16,7 @@ use Magento\Store\Api\StoreRepositoryInterface;
 use Magento\Store\Model\Store;
 use Magento\TestFramework\Helper\Bootstrap;
 use MagoAssistant\Mago\Service\Skills\Analytics\ProductData\MissingImagesReport;
+use MagoAssistant\Mago\Service\Store\ThemeImageRoles;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -124,10 +125,28 @@ final class MissingImagesReportTest extends TestCase
         $this->productRepository->save($product);
 
         self::assertArrayNotHasKey(self::SHOWN, $this->reasons($this->defaultStore, true));
-        self::assertSame(
-            MissingImagesReport::REASON_NO_BASE_IMAGE,
-            $this->reasons($this->secondStore, true)[self::SHOWN] ?? null
-        );
+        $result = $this->storeResult($this->secondStore, true);
+        self::assertSame(MissingImagesReport::REASON_NO_ROLE_IMAGE, $result['reasons'][self::SHOWN] ?? null);
+        self::assertSame(['image'], $result['missing_roles'][self::SHOWN] ?? null);
+    }
+
+    /**
+     * #394: a role counts when the theme shows it. Luma shows small_image in its listings.
+     */
+    public function testASmallImageUnsetInOneStoreViewCountsThereWhenTheThemeShowsIt(): void
+    {
+        $this->giveImage(self::SHOWN_SKU);
+        $secondStoreId = (int)$this->secondStore->getId();
+        $product = $this->productRepository->get(self::SHOWN_SKU, false, $secondStoreId, true);
+        $product->setStoreId($secondStoreId);
+        $product->setSmallImage('no_selection');
+        $this->productRepository->save($product);
+
+        self::assertArrayNotHasKey(self::SHOWN, $this->reasons($this->defaultStore, true));
+        $result = $this->storeResult($this->secondStore, true);
+        self::assertSame(MissingImagesReport::REASON_NO_ROLE_IMAGE, $result['reasons'][self::SHOWN] ?? null);
+        self::assertSame(['small_image'], $result['missing_roles'][self::SHOWN] ?? null);
+        self::assertArrayNotHasKey(self::SHOWN, $this->reasons($this->secondStore, true, ['image', 'thumbnail']));
     }
 
     public function testTheCountAndTheDetailsMatchTheListedProducts(): void
@@ -136,6 +155,7 @@ final class MissingImagesReportTest extends TestCase
         $result = $report->forStore(
             (int)$this->defaultStore->getId(),
             (int)$this->defaultStore->getWebsiteId(),
+            ThemeImageRoles::DEFAULT_ROLES,
             false,
             'simple',
             50
@@ -150,12 +170,28 @@ final class MissingImagesReportTest extends TestCase
     }
 
     /**
+     * @param list<string> $roles
      * @return array<int,string> Product id => reason
      */
-    private function reasons(StoreInterface $store, bool $onlyLive): array
-    {
+    private function reasons(
+        StoreInterface $store,
+        bool $onlyLive,
+        array $roles = ThemeImageRoles::DEFAULT_ROLES
+    ): array {
+        return $this->storeResult($store, $onlyLive, $roles)['reasons'];
+    }
+
+    /**
+     * @param list<string> $roles
+     * @return array{count:int,reasons:array<int,string>,missing_roles:array<int,list<string>>}
+     */
+    private function storeResult(
+        StoreInterface $store,
+        bool $onlyLive,
+        array $roles = ThemeImageRoles::DEFAULT_ROLES
+    ): array {
         return $this->report()
-            ->forStore((int)$store->getId(), (int)$store->getWebsiteId(), $onlyLive, null, 50)['reasons'];
+            ->forStore((int)$store->getId(), (int)$store->getWebsiteId(), $roles, $onlyLive, null, 50);
     }
 
     /**
