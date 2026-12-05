@@ -389,6 +389,8 @@
             <argument name="formPolicy" xsi:type="object">MagoAssistant\Mago\Service\Form\FormPolicy\Proxy</argument>
             <argument name="blockedFormFields" xsi:type="object">MagoAssistant\Mago\Service\Form\BlockedFormFields\Proxy</argument>
             <argument name="exampleQuestions" xsi:type="object">MagoAssistant\Mago\Service\Welcome\ExampleQuestions\Proxy</argument>
+            <!-- Other modules add MagoAssistant\Mago\Api\PanelConfigProviderInterface items here -->
+            <argument name="panelConfigProviders" xsi:type="array"/>
         </arguments>
     </type>
 
