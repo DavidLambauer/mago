@@ -38,6 +38,39 @@ define([
     return function createChat(options) {
     var root = options.root;
 
+    // Events the chat tells its host about, and the lifetime of everything it binds. A listener
+    // that throws must never change what the chat does, so each one runs on its own and a failure
+    // is rethrown outside the chat's flow, where it still reaches window.onerror.
+    var listeners = {};
+    var destroyed = false;
+    var lifetime = new AbortController();
+    var followObserver = null;
+
+    function on(event, listener) {
+        if (destroyed) return function () {};
+        (listeners[event] = listeners[event] || []).push(listener);
+        return function () { off(event, listener); };
+    }
+
+    function off(event, listener) {
+        listeners[event] = (listeners[event] || []).filter(function (l) { return l !== listener; });
+    }
+
+    function emit(event, detail) {
+        (listeners[event] || []).slice().forEach(function (listener) {
+            try {
+                listener(detail);
+            } catch (e) {
+                setTimeout(function () { throw e; }, 0);
+            }
+        });
+    }
+
+    // addEventListener that ends with the chat; every element the chat binds goes through here.
+    function listen(el, type, handler, capture) {
+        el.addEventListener(type, handler, {capture: capture === true, signal: lifetime.signal});
+    }
+
     var esc = text.esc;
     var skillTitle = text.skillTitle;
     var toolLabel = text.toolLabel;
@@ -104,15 +137,11 @@ define([
     });
     var conversationId = null;
     var busy = false;
-    var showingHistory = false;
     var slashActive = false;
     var slashMenuNode = null;
     var announcedSlashCount = null;
     var slashIndex = 0;
     var filteredItems = [];
-    var SS_KEY_OPEN = 'mago_open';
-    var SS_KEY_CONV = 'mago_conv';
-    var SS_KEY_FULL = 'mago_fullsize';
     var NAVIGATE_STATUS_CLASS = 'mago-navigate-status';
     /* How close to the bottom, in pixels, still counts as reading the end of the conversation. */
     var END_OF_CONVERSATION_MARGIN = 40;
@@ -218,29 +247,23 @@ define([
         addTextMsg('assistant', text);
     }
 
+    // What a shell stores for the next page load (open, full size, the conversation on screen) may
+    // have changed; the core only says so ('state'), whoever listens decides what to keep.
     function saveState() {
-        try {
-            sessionStorage.setItem(SS_KEY_OPEN, chat.classList.contains('is-open') ? '1' : '0');
-            sessionStorage.setItem(SS_KEY_CONV, conversationId ? String(conversationId) : '');
-            sessionStorage.setItem(SS_KEY_FULL, chat.classList.contains('is-fullsize') ? '1' : '0');
-        } catch(e) {}
+        emit('state', {});
     }
 
     function qs(s) { return root.querySelector(s); }
-    var toggle = qs('#mago-toggle');
     var chat = qs('#mago-chat');
     var msgs = qs('#mago-messages');
     var input = qs('#mago-input');
     var loading = qs('#mago-loading');
     var sendBtn = qs('#mago-send');
-    var histList = qs('#mago-history-list');
-    var inputArea = qs('#mago-input-area');
     var slashMenu = qs('#mago-slash-menu');
 
-    // A theme without the header container renders the panel without its
-    // toggle, so bail out before anything binds to a missing element.
-    if (!toggle || !chat) {
-        return;
+    // Nothing to bind to without the conversation's own container.
+    if (!chat) {
+        return null;
     }
 
     keepLatestInView();
@@ -259,18 +282,19 @@ define([
         function readIsAtEnd() {
             isAtEnd = msgs.scrollHeight - msgs.scrollTop - msgs.clientHeight <= END_OF_CONVERSATION_MARGIN;
         }
-        msgs.addEventListener('scroll', readIsAtEnd);
+        listen(msgs, 'scroll', readIsAtEnd);
         // What the admin opened grows the conversation without a scroll event, so the end is
         // measured again once it has: a later change then does not jump past what they opened.
-        msgs.addEventListener('click', function() {
+        listen(msgs, 'click', function() {
             isOpenedByAdmin = true;
             setTimeout(function() {
                 isOpenedByAdmin = false;
                 readIsAtEnd();
             }, 0);
         }, true);
-        msgs.addEventListener('load', followEnd, true);
-        new MutationObserver(followEnd).observe(msgs, {
+        listen(msgs, 'load', followEnd, true);
+        followObserver = new MutationObserver(followEnd);
+        followObserver.observe(msgs, {
             childList: true, subtree: true, characterData: true,
             attributes: true, attributeFilter: ['style', 'class', 'open']
         });
@@ -292,6 +316,7 @@ define([
     function setSubtitle(text) {
         var el = qs('#mago-subtitle');
         if (el) el.textContent = text || '';
+        emit('title', {title: text || ''});
     }
 
     /**
@@ -333,113 +358,6 @@ define([
         loading.style.display = state ? '' : 'none';
         sendBtn.disabled = state;
     }
-
-    // The header icon is the only way in or out of the panel, so its tooltip,
-    // aria state and active style all have to follow whatever it will do next.
-    function syncToggleLabel() {
-        var open = chat.classList.contains('is-open');
-        var label = open ? toggle.getAttribute('data-label-close') : toggle.getAttribute('data-label-open');
-        if (label) {
-            toggle.title = label;
-        }
-        toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
-        toggle.classList.toggle('is-active', open);
-    }
-
-    // Full size covers the whole admin, so everything outside the panel is made inert
-    // while it is up: keyboard focus cannot land on a control nobody can see.
-    var inertedByFullsize = [];
-
-    /**
-     * Switches the panel between side panel and full size.
-     *
-     * @param {boolean} isFullsize
-     * @returns {void}
-     */
-    function setFullsize(isFullsize) {
-        chat.classList.toggle('is-fullsize', isFullsize);
-        document.body.classList.toggle('mago-fullsize', isFullsize);
-        var expandBtn = qs('#mago-expand');
-        expandBtn.title = isFullsize ? 'Side panel' : 'Full size';
-        expandBtn.innerHTML = isFullsize
-            ? '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="14" y1="10" x2="21" y2="3"/><line x1="3" y1="21" x2="10" y2="14"/></svg>'
-            : '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>';
-
-        inertedByFullsize.forEach(function(el) { el.inert = false; });
-        inertedByFullsize = [];
-        if (!isFullsize) return;
-        for (var node = chat; node && node !== document.body; node = node.parentElement) {
-            var siblings = node.parentElement ? node.parentElement.children : [];
-            for (var i = 0; i < siblings.length; i++) {
-                var sibling = siblings[i];
-                if (sibling === node || sibling.inert || sibling.matches('script, style, .modals-wrapper')) continue;
-                sibling.inert = true;
-                inertedByFullsize.push(sibling);
-            }
-        }
-    }
-
-    function openPanel() {
-        chat.inert = false;
-        chat.classList.add('is-open');
-        document.body.classList.add('mago-active');
-        syncToggleLabel();
-        if (msgs.children.length <= 1 && !conversationId) {
-            showGreeting();
-        }
-        saveState();
-        input.focus();
-    }
-
-    function closePanel() {
-        var hadFocus = chat.contains(document.activeElement);
-        setFullsize(false);
-        chat.classList.remove('is-open');
-        document.body.classList.remove('mago-active');
-        syncToggleLabel();
-        if (showingHistory) hideHistory();
-        if (showingLog) hideLog();
-        hideSlashMenu();
-        saveState();
-        // Off screen but still in the DOM, the closed panel would otherwise stay in the tab order.
-        chat.inert = true;
-        if (hadFocus) toggle.focus();
-    }
-
-    toggle.onclick = function() {
-        if (chat.classList.contains('is-open')) {
-            closePanel();
-        } else {
-            openPanel();
-        }
-    };
-    qs('#mago-close').onclick = closePanel;
-    qs('#mago-expand').onclick = function() {
-        setFullsize(!chat.classList.contains('is-fullsize'));
-        saveState();
-    };
-    chat.addEventListener('keydown', function(e) {
-        // The input handles Escape itself while the slash menu is open.
-        if (e.key === 'Escape' && !e.defaultPrevented) {
-            e.preventDefault();
-            closePanel();
-        }
-    });
-    qs('#mago-new').onclick = function() {
-        if (showingHistory) hideHistory();
-        if (showingLog) hideLog();
-        clearMsgs();
-        conversationId = null;
-        showGreeting();
-        saveState();
-    };
-    qs('#mago-history').onclick = function() {
-        if (showingHistory) {
-            hideHistory();
-        } else {
-            loadHistory();
-        }
-    };
 
     // Slash menu: two kinds of entries. Commands ("/cache flush") run directly against
     // Magento and are sent as typed; skills expand to a prompt for the assistant.
@@ -522,39 +440,9 @@ define([
     // S12: every write the assistant ran (or skipped, or that failed) in this browser session,
     // kept in sessionStorage so it survives the page loads an admin makes between questions.
     var logBtn = qs('#mago-log');
-    var logView = qs('#mago-log-view');
     var sessionLog = createSessionLog(logBtn, UI);
-    var showingLog = false;
 
 
-
-    function showLog() {
-        if (!logView) return;
-        if (showingHistory) hideHistory();
-        showingLog = true;
-        var entries = sessionLog.read();
-        logView.innerHTML = '';
-        logView.appendChild(sessionLog.render(entries));
-        msgs.style.display = 'none';
-        loading.style.display = 'none';
-        inputArea.style.display = 'none';
-        logView.style.display = '';
-        if (logBtn) logBtn.setAttribute('aria-pressed', 'true');
-    }
-
-    function hideLog() {
-        if (!logView) return;
-        showingLog = false;
-        logView.style.display = 'none';
-        msgs.style.display = '';
-        inputArea.style.display = '';
-        if (logBtn) logBtn.setAttribute('aria-pressed', 'false');
-    }
-
-    if (logBtn) {
-        logBtn.onclick = function() { if (showingLog) hideLog(); else showLog(); };
-        logBtn.classList.toggle('has-entries', sessionLog.hasEntries());
-    }
 
     function hideSlashMenu() {
         slashActive = false;
@@ -616,7 +504,7 @@ define([
         privacyHint.hidden = !hit;
     }
 
-    input.addEventListener('input', function() {
+    listen(input, 'input', function() {
         autoGrow();
         var v = input.value;
         sendBtn.classList.toggle('is-idle', !v.trim());
@@ -737,64 +625,7 @@ define([
 
 
 
-    function loadHistory() {
-        if (showingLog) hideLog();
-        showingHistory = true;
-        qs('#mago-history').setAttribute('aria-pressed', 'true');
-        msgs.style.display = 'none';
-        loading.style.display = 'none';
-        inputArea.style.display = 'none';
-        histList.style.display = '';
-        histList.innerHTML = '<div class="mago-history-empty">Loading...</div>';
-
-        fetch(config.historyUrl, {
-            headers: {'X-Requested-With':'XMLHttpRequest'},
-            credentials: 'same-origin'
-        })
-        .then(function(r) { return r.json(); })
-        .then(function(data) {
-            histList.innerHTML = '';
-            if (!data.conversations || !data.conversations.length) {
-                histList.innerHTML = '<div class="mago-history-empty">No previous chats</div>';
-                return;
-            }
-            data.conversations.forEach(function(conv) {
-                var item = document.createElement('div');
-                item.className = 'mago-history-item';
-                var title = conv.title || 'Untitled';
-                item.innerHTML = '<button type="button" class="mago-history-item-title">' + esc(title) + '</button>'
-                    + '<span class="mago-history-item-date">' + formatDate(conv.updated_at) + '</span>'
-                    + '<button type="button" class="mago-history-item-delete">'
-                    + '<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>'
-                    + '</button>';
-
-                item.querySelector('.mago-history-item-title').onclick = function() {
-                    loadConversation(conv.entity_id, conv.title);
-                    input.focus();
-                };
-                item.querySelector('.mago-history-item-delete').title = t('Delete conversation: %1', title);
-                item.querySelector('.mago-history-item-delete').onclick = function(e) {
-                    e.stopPropagation();
-                    deleteConversation(conv.entity_id, item);
-                };
-                histList.appendChild(item);
-            });
-        })
-        .catch(function() {
-            histList.innerHTML = '<div class="mago-history-empty is-error">Failed to load history</div>';
-        });
-    }
-
-    function hideHistory() {
-        showingHistory = false;
-        qs('#mago-history').setAttribute('aria-pressed', 'false');
-        histList.style.display = 'none';
-        msgs.style.display = '';
-        inputArea.style.display = '';
-    }
-
     function loadConversation(id, title) {
-        hideHistory();
         clearMsgs();
         lastDateLabel = '';
         conversationId = id;
@@ -875,29 +706,6 @@ define([
             conversationId = null;
             showGreeting();
             saveState();
-        });
-    }
-
-    function deleteConversation(id, el) {
-        var fd = new FormData();
-        fd.append('form_key', formKey);
-        fd.append('conversation_id', id);
-
-        fetch(config.deleteUrl, {
-            method: 'POST',
-            headers: {'X-Requested-With':'XMLHttpRequest'},
-            body: fd,
-            credentials: 'same-origin'
-        }).then(function(r) { return r.json(); }).then(function() {
-            // The deleted row held focus; hand it to the next row, or back to the History button.
-            var next = el.nextElementSibling || el.previousElementSibling;
-            var hadFocus = el.contains(document.activeElement);
-            el.remove();
-            if (hadFocus) (next ? next.querySelector('.mago-history-item-title') : qs('#mago-history')).focus();
-            if (conversationId === id) {
-                conversationId = null;
-                clearMsgs();
-            }
         });
     }
 
@@ -1296,7 +1104,7 @@ define([
         setTimeout(function() { URL.revokeObjectURL(url); }, 0);
     }
 
-    msgs.addEventListener('click', function(e) {
+    listen(msgs, 'click', function(e) {
         var link = e.target.closest('.mago-download-link');
         if (!link || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
         e.preventDefault();
@@ -1345,7 +1153,7 @@ define([
         send();
     }
 
-    msgs.addEventListener('click', function(e) {
+    listen(msgs, 'click', function(e) {
         var scope = e.target.closest('.mago-message-content');
         if (!scope) return;
         var focusEl = e.target.closest('[' + UI.focusAttr + ']');
@@ -1374,7 +1182,7 @@ define([
         }
     });
 
-    msgs.addEventListener('keydown', function(e) {
+    listen(msgs, 'keydown', function(e) {
         if (e.key === 'Enter' && e.target.classList.contains('mago-field-input') && e.target.closest('.mago-message-content')) {
             e.preventDefault();
             if (e.target.value.trim()) askFromWidget(e.target.value.trim());
@@ -1808,6 +1616,7 @@ define([
                 lines.forEach(processLine);
                 if (res.done || gotDone) {
                     releaseInput();
+                    emit('stream-end', {conversationId: conversationId});
                     return;
                 }
                 return reader.read().then(read);
@@ -1815,6 +1624,7 @@ define([
             return reader.read().then(read);
         }).catch(function(e) {
             releaseInput();
+            emit('stream-end', {conversationId: conversationId});
             if (!msg) { msg=addMsg('assistant',''); content=msg.querySelector('.mago-message-content'); }
             showError(msg, 'Connection error: ' + e.message);
         });
@@ -1836,6 +1646,10 @@ define([
         // Prevent duplicate confirm cards
         if (msgEl.querySelector('.mago-confirm-actions')) return;
 
+        emit('confirmation-pending', {
+            messageId: ids.messageId || null,
+            conversationId: ids.conversationId || conversationId
+        });
         tools = tools || [];
         var first = tools[0] || null;
         var title = first ? skillTitle(first.name) : 'Confirm action';
@@ -2010,6 +1824,12 @@ define([
 
         var failureMessage = '';
 
+        // The confirmed turn is over: its stream has ended and the card it answered is resolved.
+        function confirmationEnded(outcome) {
+            emit('stream-end', {conversationId: conversationId});
+            emit('confirmation-resolved', {messageId: messageId, outcome: outcome});
+        }
+
         // The S02 card ends as the S03 line (done) or the S04 card (failed); the log gets a row either way.
         function finishRun(state) {
             if (!run || !run.card || !run.card.parentNode) return;
@@ -2059,6 +1879,7 @@ define([
                 return r.json().then(function(d) {
                     releaseInput();
                     finishRun(d.error ? 'failed' : 'done');
+                    confirmationEnded(d.error ? 'failed' : 'confirmed');
                     if (d.error) showError(addMsg('assistant', ''), d.error);
                 });
             }
@@ -2177,6 +1998,7 @@ define([
                     }
                     releaseInput();
                     finishRun(failed ? 'failed' : 'done');
+                    confirmationEnded(failed ? 'failed' : 'confirmed');
                     return;
                 }
                 buf += dec.decode(res.value, {stream:true});
@@ -2188,6 +2010,7 @@ define([
         }).catch(function(e) {
             releaseInput();
             finishRun('failed');
+            confirmationEnded('failed');
             showError(addMsg('assistant', ''), 'Error confirming action: ' + e.message);
         });
     }
@@ -2204,28 +2027,52 @@ define([
                 return;
             }
             addTextMsg('assistant', t('Action rejected. No changes were made.'));
+            emit('confirmation-resolved', {messageId: messageId, outcome: 'rejected'});
         }).catch(function(e) {
             showError(addMsg('assistant', ''), e.message);
         });
     }
 
-    // Restore state from sessionStorage on page load
-    try {
-        var wasOpen = sessionStorage.getItem(SS_KEY_OPEN) === '1';
-        var savedConv = sessionStorage.getItem(SS_KEY_CONV);
-        var wasFullsize = sessionStorage.getItem(SS_KEY_FULL) === '1';
-        if (wasOpen) {
-            if (savedConv) {
-                conversationId = parseInt(savedConv, 10) || null;
-                if (conversationId) {
-                    loadConversation(conversationId);
-                }
+    // What a shell (see panel-shell.js) or any other host of the chat can do with it.
+    return {
+        getConversationId: function () { return conversationId; },
+        loadConversation: loadConversation,
+        // A blank conversation with the welcome state
+        newChat: function () {
+            clearMsgs();
+            conversationId = null;
+            showGreeting();
+            saveState();
+        },
+        // Forget the conversation on screen (it was deleted), without the welcome state
+        clearConversation: function () {
+            conversationId = null;
+            clearMsgs();
+        },
+        showGreetingIfEmpty: function () {
+            if (msgs.children.length <= 1 && !conversationId) {
+                showGreeting();
             }
-            if (wasFullsize) {
-                setFullsize(true);
-            }
-            openPanel();
-        }
-    } catch(e) {}
+        },
+        focusInput: function () { input.focus(); },
+        hideSlashMenu: hideSlashMenu,
+        // Events: 'title' {title}, 'stream-end' {conversationId}, 'confirmation-pending'
+        // {messageId, conversationId}, 'confirmation-resolved' {messageId, outcome} and 'state' (the
+        // shell's cue to store what it keeps across page loads). on() returns the unsubscribe function.
+        on: on,
+        off: off,
+        // Unbinds everything the chat bound and drops its listeners. Requests already under way
+        // finish, but no longer tell anyone. The elements themselves stay the host's to remove.
+        destroy: function () {
+            if (destroyed) return;
+            destroyed = true;
+            lifetime.abort();
+            if (followObserver) followObserver.disconnect();
+            input.onkeydown = null;
+            sendBtn.onclick = null;
+            listeners = {};
+        },
+        sessionLog: sessionLog
+    };
     };
 });
