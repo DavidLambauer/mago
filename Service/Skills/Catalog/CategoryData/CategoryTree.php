@@ -28,7 +28,8 @@ class CategoryTree
         private readonly MetadataPool $metadataPool,
         private readonly ScopedAttributeJoin $attributeJoin,
         private readonly TableMaintainer $categoryIndexTables,
-        private readonly Visibility $visibility
+        private readonly Visibility $visibility,
+        private readonly SalableProducts $salableProducts
     ) {
     }
 
@@ -82,13 +83,15 @@ class CategoryTree
 
     /**
      * Products the storefront lists in each category, from the store view's category product index:
-     * enabled, in the website, visible in the catalog, and for an anchor category its subcategories' too
+     * enabled, in the website, visible in the catalog, and for an anchor category its subcategories' too.
+     * The index keeps out-of-stock products, so those are left out here when the store hides them.
      *
      * @param int $storeId
+     * @param int $websiteId
      * @param int[] $categoryIds
      * @return array<int, int> Category id => product count
      */
-    public function storefrontProductCounts(int $storeId, array $categoryIds): array
+    public function storefrontProductCounts(int $storeId, int $websiteId, array $categoryIds): array
     {
         $connection = $this->resource->getConnection();
         $table = $this->categoryIndexTables->getMainTable($storeId);
@@ -96,13 +99,24 @@ class CategoryTree
             return [];
         }
 
-        return array_map('intval', $connection->fetchPairs(
-            $connection->select()
-                ->from($table, ['category_id', 'products' => new \Zend_Db_Expr('COUNT(DISTINCT product_id)')])
-                ->where('category_id IN (?)', $categoryIds)
-                ->where('visibility IN (?)', $this->visibility->getVisibleInCatalogIds())
-                ->group('category_id')
-        ));
+        $select = $connection->select()
+            ->from(
+                ['idx' => $table],
+                ['category_id', 'products' => new \Zend_Db_Expr('COUNT(DISTINCT idx.product_id)')]
+            )
+            ->where('idx.category_id IN (?)', $categoryIds)
+            ->where('idx.visibility IN (?)', $this->visibility->getVisibleInCatalogIds())
+            ->group('idx.category_id');
+        if ($this->salableProducts->hidesOutOfStock()) {
+            $select->join(
+                ['cpe' => $this->resource->getTableName('catalog_product_entity')],
+                'cpe.entity_id = idx.product_id',
+                []
+            );
+            $select->where($this->salableProducts->joinSalable($select, $websiteId));
+        }
+
+        return array_map('intval', $connection->fetchPairs($select));
     }
 
     /**

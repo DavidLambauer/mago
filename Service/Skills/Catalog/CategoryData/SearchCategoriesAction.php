@@ -98,10 +98,11 @@ class SearchCategoriesAction implements ActionInterface
             . 'storefront lists there: enabled products visible in the catalog, for an anchor category including '
             . 'its subcategories\' products. assigned_products counts the products assigned to the category itself, '
             . 'in any status; a parent category with none of its own is not empty when live_products is above 0. '
-            . 'A category '
-            . 'is listed once, with the names of the first store view it matched in; store_codes says where its '
-            . 'name matched. When match_count exceeds shown, say the list is cut. When nothing matches, say so and '
-            . 'suggest a shorter part of the name.';
+            . 'is_active and live_products are store view values: a category is listed once per set of store '
+            . 'views where they are the same, store_codes names those store views, and the name and path are '
+            . 'those of the first of them. So the same category_id can come back more than once; then say per '
+            . 'store view what differs. When match_count exceeds shown, say the list is cut. When nothing matches, '
+            . 'say so and suggest a shorter part of the name.';
     }
 
     public function execute(array $params, int $adminUserId): array
@@ -109,7 +110,7 @@ class SearchCategoriesAction implements ActionInterface
         // A list, or one text the model wrote as "hoodies, bras"
         $given = $params['names'] ?? [];
         $words = array_values(array_filter(array_map(
-            static fn ($word) => trim((string)$word),
+            static fn ($word) => is_scalar($word) ? trim((string)$word) : '',
             is_array($given) ? $given : explode(',', (string)$given)
         ), static fn (string $word) => $word !== ''));
         if ($words === []) {
@@ -120,7 +121,7 @@ class SearchCategoriesAction implements ActionInterface
             return ['error' => 'Unknown store view: ' . trim((string)($params['store'] ?? ''))];
         }
 
-        /** @var array<int, array<string, mixed>> $matches Category id => row, first store view first */
+        /** @var array<string, array<string, mixed>> $matches One row per category and per store view values */
         $matches = [];
         foreach ($stores as $store) {
             $storeId = (int)$store->getId();
@@ -134,13 +135,19 @@ class SearchCategoriesAction implements ActionInterface
                 continue;
             }
             $assigned = $this->report->assignedCountsUnderRoot($rootId);
-            $live = $this->categoryTree->storefrontProductCounts($storeId, array_keys($found));
+            $live = $this->categoryTree->storefrontProductCounts(
+                $storeId,
+                (int)$store->getWebsiteId(),
+                array_keys($found)
+            );
             foreach ($found as $id => $category) {
-                if (isset($matches[$id])) {
-                    $matches[$id]['store_codes'][] = (string)$store->getCode();
+                // Store views only share a row when what they show is the same
+                $key = $id . '/' . (int)$category['is_active'] . '/' . ($live[$id] ?? 0);
+                if (isset($matches[$key])) {
+                    $matches[$key]['store_codes'][] = (string)$store->getCode();
                     continue;
                 }
-                $matches[$id] = [
+                $matches[$key] = [
                     'category_id' => $id,
                     'name' => $category['name'],
                     'path' => CategoryTree::breadcrumb($categories, $category['path'], $id, $rootId),

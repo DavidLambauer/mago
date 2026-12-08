@@ -33,6 +33,12 @@ final class SearchCategoriesActionTest extends TestCase
         15 => ['path' => '1/2/11/12/15', 'level' => 4, 'name' => 'Hoodies & Sweatshirts', 'is_active' => true],
     ];
 
+    /** @var bool Whether the nl store view disables Men > Tops > Hoodies & Sweatshirts (15) */
+    private bool $menHoodiesDisabledInNl = false;
+
+    /** @var list<array{int, int}> Store view and website id of each storefront count */
+    private array $countedIn = [];
+
     #[Test]
     public function itFindsCategoriesContainingAnyWordWhateverTheCase(): void
     {
@@ -81,6 +87,38 @@ final class SearchCategoriesActionTest extends TestCase
     }
 
     #[Test]
+    public function aCategoryShowingDifferentlyPerStoreViewGetsARowPerStoreView(): void
+    {
+        $this->menHoodiesDisabledInNl = true;
+        $rows = array_values(array_filter(
+            $this->action()->execute(['names' => ['hoodies']], 1)['categories'],
+            static fn (array $row): bool => $row['category_id'] === 15
+        ));
+
+        self::assertSame(
+            [
+                ['is_active' => true, 'live_products' => 13, 'store_codes' => 'default'],
+                ['is_active' => false, 'live_products' => 0, 'store_codes' => 'nl'],
+            ],
+            array_map(
+                static fn (array $row): array => array_intersect_key(
+                    $row,
+                    array_flip(['is_active', 'live_products', 'store_codes'])
+                ),
+                $rows
+            )
+        );
+    }
+
+    #[Test]
+    public function liveProductsAreCountedInTheStoreViewsWebsite(): void
+    {
+        $this->action()->execute(['names' => ['hoodies'], 'store' => 'nl'], 1);
+
+        self::assertSame([[2, 3]], $this->countedIn);
+    }
+
+    #[Test]
     public function aStoreViewIsSearchedInItsOwnNames(): void
     {
         $result = $this->action()->execute(['names' => ["beha's"], 'store' => 'nl'], 1);
@@ -115,6 +153,15 @@ final class SearchCategoriesActionTest extends TestCase
     }
 
     #[Test]
+    public function aNestedListIsRefusedWithTheSameError(): void
+    {
+        self::assertSame(
+            ['error' => 'search_categories needs "names": one or more words to look for.'],
+            $this->action()->execute(['names' => [['hoodies']]], 1)
+        );
+    }
+
+    #[Test]
     public function theListIsCutAtTheLimitButTheCountIsNot(): void
     {
         $result = $this->action()->execute(['names' => ['hoodies', 'bras'], 'limit' => 1], 1);
@@ -142,18 +189,25 @@ final class SearchCategoriesActionTest extends TestCase
     private function action(): SearchCategoriesAction
     {
         $tree = $this->createStub(CategoryTree::class);
-        $tree->method('below')->willReturnCallback(static function (int $storeId): array {
+        $tree->method('below')->willReturnCallback(function (int $storeId): array {
             $categories = array_map(
                 static fn (array $node) => $node + ['is_anchor' => true, 'display_mode' => ''],
                 self::TREE
             );
             if ($storeId === 2) {
                 $categories[23]['name'] = "Beha's & Tanks";
+                $categories[15]['is_active'] = !$this->menHoodiesDisabledInNl;
             }
             return $categories;
         });
         // Tops (21) lists its subcategories' products: anchor counts come from the category index.
-        $tree->method('storefrontProductCounts')->willReturn([21 => 40, 23 => 9]);
+        $tree->method('storefrontProductCounts')->willReturnCallback(
+            function (int $storeId, int $websiteId): array {
+                $this->countedIn[] = [$storeId, $websiteId];
+                $hoodies = $storeId === 2 && $this->menHoodiesDisabledInNl ? 0 : 13;
+                return [21 => 40, 23 => 9, 15 => $hoodies];
+            }
+        );
 
         $report = $this->createStub(EmptyCategoriesReport::class);
         $report->method('assignedCountsUnderRoot')->willReturn([23 => 12]);
@@ -161,7 +215,7 @@ final class SearchCategoriesActionTest extends TestCase
         $group = $this->createStub(GroupInterface::class);
         $group->method('getRootCategoryId')->willReturn(2);
         $storeManager = $this->createStub(StoreManagerInterface::class);
-        $storeManager->method('getStores')->willReturn([$this->store(1, 'default'), $this->store(2, 'nl')]);
+        $storeManager->method('getStores')->willReturn([$this->store(1, 'default'), $this->store(2, 'nl', 3)]);
         $storeManager->method('getGroup')->willReturn($group);
 
         $secureAdminUrl = $this->createStub(SecureAdminUrl::class);
@@ -172,13 +226,13 @@ final class SearchCategoriesActionTest extends TestCase
         return new SearchCategoriesAction($tree, $report, new ActiveStores($storeManager), $secureAdminUrl);
     }
 
-    private function store(int $id, string $code): Store
+    private function store(int $id, string $code, int $websiteId = 1): Store
     {
         $store = $this->createStub(Store::class);
         $store->method('getId')->willReturn($id);
         $store->method('getCode')->willReturn($code);
         $store->method('getIsActive')->willReturn(true);
-        $store->method('getWebsiteId')->willReturn(1);
+        $store->method('getWebsiteId')->willReturn($websiteId);
         $store->method('getStoreGroupId')->willReturn(1);
 
         return $store;

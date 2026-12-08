@@ -72,7 +72,7 @@ class EmptyCategoriesReport
                 $categories,
                 $counts['live'],
                 $counts['shown'],
-                $this->assignedCounts[$rootCategoryId] ??= $this->assignedProductCounts($rootCategoryId),
+                $this->assignedCountsUnderRoot($rootCategoryId),
                 $rootCategoryId
             ),
         ];
