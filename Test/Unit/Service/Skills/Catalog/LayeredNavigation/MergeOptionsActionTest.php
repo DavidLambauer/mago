@@ -6,10 +6,15 @@ declare(strict_types=1);
 
 namespace MagoAssistant\Mago\Test\Unit\Service\Skills\Catalog\LayeredNavigation;
 
+use Magento\Framework\Serialize\Serializer\Json;
+use MagoAssistant\Mago\Logger\ErrorLogger;
+use MagoAssistant\Mago\Service\Error\ErrorReporter;
+use MagoAssistant\Mago\Service\Privacy\PiiHeuristic;
 use MagoAssistant\Mago\Service\Skills\Catalog\LayeredNavigation\FilterAttributes;
 use MagoAssistant\Mago\Service\Skills\Catalog\LayeredNavigation\MergeOptionsAction;
 use MagoAssistant\Mago\Service\Skills\Catalog\LayeredNavigation\OptionMerger;
 use MagoAssistant\Mago\Service\Skills\Catalog\LayeredNavigation\OptionSelection;
+use MagoAssistant\Mago\Test\Unit\Fakes\FakeLogger;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 
@@ -77,7 +82,40 @@ class MergeOptionsActionTest extends TestCase
         self::assertStringContainsString('Configurable products use "resolution"', $refusal['error']);
     }
 
-    private function action(bool $usedByConfigurables = false): MergeOptionsAction
+    #[Test]
+    public function aFailedMergeSaysItWasRolledBack(): void
+    {
+        $merger = $this->createStub(OptionMerger::class);
+        $merger->method('merge')->willThrowException(new \RuntimeException('Deadlock'));
+
+        $result = $this->action(merger: $merger)->execute(
+            ['attribute' => 'resolution', 'target_option_id' => 102, 'option_ids' => [101]],
+            1
+        );
+
+        self::assertStringStartsWith(
+            'The merge failed and was rolled back; no product changed. The tool failed unexpectedly. Reference:',
+            $result['error']
+        );
+    }
+
+    #[Test]
+    public function aMergeWhoseCacheCleanFailedSaysTheProductsMoved(): void
+    {
+        $merger = $this->createStub(OptionMerger::class);
+        $merger->method('merge')->willReturn(['products' => [1, 2], 'not_deleted' => [], 'follow_up_failed' => true]);
+
+        $result = $this->action(merger: $merger)->execute(
+            ['attribute' => 'resolution', 'target_option_id' => 102, 'option_ids' => [101]],
+            1
+        );
+
+        self::assertTrue($result['success']);
+        self::assertSame(2, $result['products_changed']);
+        self::assertStringContainsString('The products moved, but marking the indexers', $result['message']);
+    }
+
+    private function action(bool $usedByConfigurables = false, ?OptionMerger $merger = null): MergeOptionsAction
     {
         $skus = [];
         foreach (range(1, 7) as $id) {
@@ -92,7 +130,8 @@ class MergeOptionsActionTest extends TestCase
         return new MergeOptionsAction(
             $filterAttributes,
             new OptionSelection($filterAttributes),
-            $this->createStub(OptionMerger::class)
+            $merger ?? $this->createStub(OptionMerger::class),
+            new ErrorReporter(new ErrorLogger(new FakeLogger(), new Json()), new PiiHeuristic())
         );
     }
 }

@@ -10,6 +10,7 @@ use Magento\Catalog\Api\Data\ProductInterface;
 use Magento\Catalog\Model\Indexer\Category\Product\TableMaintainer;
 use Magento\Catalog\Model\ResourceModel\Category\CollectionFactory as CategoryCollectionFactory;
 use Magento\Framework\App\ResourceConnection;
+use Magento\Framework\DB\Select;
 use Magento\Framework\EntityManager\MetadataPool;
 
 /**
@@ -43,14 +44,32 @@ class FilterAttributes
     }
 
     /**
-     * Product attributes, filters first, each with how it is set up for layered navigation
+     * Every product attribute, in filter order, each with how it is set up for layered navigation
      *
-     * @param bool $onlyFilters Only attributes shown as a filter on category or search pages
      * @return array<int, array{attribute_id: int, code: string, label: string, input: string,
      *     backend_type: string, is_filterable: int, is_filterable_in_search: bool, position: int,
      *     is_user_defined: bool}> Keyed by attribute id
      */
-    public function attributes(bool $onlyFilters): array
+    public function attributes(): array
+    {
+        return $this->load($this->attributeSelect());
+    }
+
+    /**
+     * The attributes shown as a filter on category or search pages, same shape as attributes()
+     *
+     * @return array<int, array{attribute_id: int, code: string, label: string, input: string,
+     *     backend_type: string, is_filterable: int, is_filterable_in_search: bool, position: int,
+     *     is_user_defined: bool}> Keyed by attribute id
+     */
+    public function filters(): array
+    {
+        return $this->load(
+            $this->attributeSelect()->where('c.is_filterable > 0 OR c.is_filterable_in_search = 1')
+        );
+    }
+
+    private function attributeSelect(): Select
     {
         $connection = $this->resource->getConnection();
         $select = $connection->select()
@@ -74,12 +93,20 @@ class FilterAttributes
             )
             ->where('t.entity_type_code = ?', self::PRODUCT_ENTITY_TYPE)
             ->order(['c.position ASC', 'a.frontend_label ASC']);
-        if ($onlyFilters) {
-            $select->where('c.is_filterable > 0 OR c.is_filterable_in_search = 1');
-        }
 
+        return $select;
+    }
+
+    /**
+     * @param Select $select
+     * @return array<int, array{attribute_id: int, code: string, label: string, input: string,
+     *     backend_type: string, is_filterable: int, is_filterable_in_search: bool, position: int,
+     *     is_user_defined: bool}>
+     */
+    private function load(Select $select): array
+    {
         $attributes = [];
-        foreach ($connection->fetchAll($select) as $row) {
+        foreach ($this->resource->getConnection()->fetchAll($select) as $row) {
             $attributes[(int)$row['attribute_id']] = [
                 'attribute_id' => (int)$row['attribute_id'],
                 'code' => (string)$row['code'],
@@ -104,7 +131,7 @@ class FilterAttributes
      */
     public function attribute(string $code): ?array
     {
-        foreach ($this->attributes(false) as $attribute) {
+        foreach ($this->attributes() as $attribute) {
             if (strcasecmp($attribute['code'], $code) === 0) {
                 return $attribute;
             }
@@ -192,7 +219,8 @@ class FilterAttributes
      *
      * @param string $reference Category id or name
      * @param int $storeId
-     * @return list<array{id: int, name: string}>
+     * @return list<array{id: int, name: string, path: string}> Path from below the store root, e.g.
+     *     "Men > Tops > Jackets"
      */
     public function findCategories(string $reference, int $storeId): array
     {
@@ -211,22 +239,47 @@ class FilterAttributes
      * @param int $storeId
      * @param string $field
      * @param int|string $value
-     * @return list<array{id: int, name: string}>
+     * @return list<array{id: int, name: string, path: string}>
      */
     private function categories(int $storeId, string $field, int|string $value): array
     {
-        $collection = $this->categoryCollectionFactory->create()
+        $matches = $this->categoryCollectionFactory->create()
             ->setStoreId($storeId)
             ->addAttributeToSelect('name')
             ->addAttributeToFilter('level', ['gt' => 1])
-            ->addAttributeToFilter($field, ['eq' => $value]);
+            ->addAttributeToFilter($field, ['eq' => $value])
+            ->getItems();
+        if ($matches === []) {
+            return [];
+        }
+
+        // Ids from below the store root (level 2 and deeper) down to each match
+        $trails = [];
+        foreach ($matches as $category) {
+            $trails[(int)$category->getData('entity_id')] = array_slice(
+                array_map('intval', explode('/', (string)$category->getData('path'))),
+                2
+            );
+        }
+        $names = [];
+        foreach ($this->categoryCollectionFactory->create()
+            ->setStoreId($storeId)
+            ->addAttributeToSelect('name')
+            ->addAttributeToFilter('entity_id', ['in' => array_unique(array_merge(...array_values($trails)))])
+            ->getItems() as $category) {
+            $names[(int)$category->getData('entity_id')] = (string)$category->getData('name');
+        }
 
         return array_values(array_map(
             static fn ($category) => [
                 'id' => (int)$category->getData('entity_id'),
                 'name' => (string)$category->getData('name'),
+                'path' => implode(' > ', array_map(
+                    static fn (int $id) => $names[$id] ?? (string)$id,
+                    $trails[(int)$category->getData('entity_id')]
+                )),
             ],
-            $collection->getItems()
+            $matches
         ));
     }
 
@@ -372,20 +425,26 @@ class FilterAttributes
             return [];
         }
         $connection = $this->resource->getConnection();
-        $rows = $connection->fetchAll(
-            $connection->select()
-                ->from(
-                    ['v' => $this->resource->getTableName('catalog_product_entity_' . $attribute['backend_type'])],
-                    ['value']
-                )
-                ->join(
-                    ['e' => $this->resource->getTableName('catalog_product_entity')],
-                    'e.' . $this->linkField() . ' = v.' . $this->linkField(),
-                    ['entity_id', 'sku']
-                )
-                ->where('v.attribute_id = ?', $attribute['attribute_id'])
-                ->where('v.value IS NOT NULL')
-        );
+        $select = $connection->select()
+            ->from(
+                ['v' => $this->resource->getTableName('catalog_product_entity_' . $attribute['backend_type'])],
+                ['value']
+            )
+            ->join(
+                ['e' => $this->resource->getTableName('catalog_product_entity')],
+                'e.' . $this->linkField() . ' = v.' . $this->linkField(),
+                ['entity_id', 'sku']
+            )
+            ->where('v.attribute_id = ?', $attribute['attribute_id'])
+            ->where('v.value IS NOT NULL');
+        // A multiselect holds a list per row, so only a single value can be matched in SQL
+        if ($optionIds !== null && $attribute['input'] !== 'multiselect') {
+            if ($optionIds === []) {
+                return [];
+            }
+            $select->where('v.value IN (?)', $optionIds);
+        }
+        $rows = $connection->fetchAll($select);
 
         $byOption = [];
         foreach ($rows as $row) {

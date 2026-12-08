@@ -17,6 +17,9 @@ use PHPUnit\Framework\TestCase;
 
 class AuditFiltersActionTest extends TestCase
 {
+    /** @var list<string> Codes of the attributes whose values the audit read */
+    private array $valuesReadFor = [];
+
     /** Six products in the category; product 1 is a configurable with variants 11 and 12 */
     private const PRODUCTS = [1, 2, 3, 4, 5, 6];
     private const CHILDREN = [1 => [11, 12]];
@@ -90,14 +93,32 @@ class AuditFiltersActionTest extends TestCase
     }
 
     #[Test]
-    public function aCategoryNameSeveralCategoriesShareIsAskedAbout(): void
+    public function aCategoryNameSeveralCategoriesShareIsAChoiceByPathNotAnError(): void
     {
         $result = $this->audit(
             ['category' => 'Jackets'],
-            [['id' => 14, 'name' => 'Jackets'], ['id' => 23, 'name' => 'Jackets']]
+            [
+                ['id' => 14, 'name' => 'Jackets', 'path' => 'Men > Tops > Jackets'],
+                ['id' => 23, 'name' => 'Jackets', 'path' => 'Women > Tops > Jackets'],
+            ]
         );
 
-        self::assertSame('Several categories are called "Jackets": ids 14, 23. Ask which one.', $result['error']);
+        self::assertArrayNotHasKey('error', $result);
+        self::assertSame(
+            [
+                ['category_id' => 14, 'name' => 'Jackets', 'path' => 'Men > Tops > Jackets'],
+                ['category_id' => 23, 'name' => 'Jackets', 'path' => 'Women > Tops > Jackets'],
+            ],
+            $result['category_choices']
+        );
+    }
+
+    #[Test]
+    public function onlyFiltersAndPossibleFiltersHaveTheirValuesRead(): void
+    {
+        $this->audit();
+
+        self::assertSame(['color', 'new', 'lens', 'size', 'brand'], $this->valuesReadFor);
     }
 
     #[Test]
@@ -124,6 +145,8 @@ class AuditFiltersActionTest extends TestCase
      */
     private function audit(array $params = ['category' => 'Cameras'], ?array $categories = null): array
     {
+        $description = ['backend_type' => 'text']
+            + $this->attribute(7, 'description', 'Description', 'textarea', 0, false);
         $attributes = [
             1 => $this->attribute(1, 'color', 'Color', 'select', 1, true),
             2 => $this->attribute(2, 'new', 'New', 'boolean', 1, true),
@@ -131,6 +154,7 @@ class AuditFiltersActionTest extends TestCase
             4 => $this->attribute(4, 'size', 'Size', 'select', 1, true),
             5 => $this->attribute(5, 'brand', 'Brand', 'select', 0, true),
             6 => $this->attribute(6, 'tax_class_id', 'Tax Class', 'select', 0, false),
+            7 => $description,
         ];
         $codes = array_column($attributes, 'code', 'attribute_id');
         $values = [];
@@ -139,11 +163,16 @@ class AuditFiltersActionTest extends TestCase
         }
 
         $filterAttributes = $this->createStub(FilterAttributes::class);
-        $filterAttributes->method('findCategories')->willReturn($categories ?? [['id' => 5, 'name' => 'Cameras']]);
+        $filterAttributes->method('findCategories')->willReturn(
+            $categories ?? [['id' => 5, 'name' => 'Cameras', 'path' => 'Cameras']]
+        );
         $filterAttributes->method('categoryProducts')->willReturn(self::PRODUCTS);
         $filterAttributes->method('attributes')->willReturn($attributes);
         $filterAttributes->method('children')->willReturn(self::CHILDREN);
-        $filterAttributes->method('values')->willReturn($values);
+        $filterAttributes->method('values')->willReturnCallback(function (array $read) use ($values): array {
+            $this->valuesReadFor = array_values(array_column($read, 'code'));
+            return $values;
+        });
         $filterAttributes->method('options')->willReturnCallback(
             static fn (array $attribute) => self::OPTIONS[$attribute['code']] ?? []
         );

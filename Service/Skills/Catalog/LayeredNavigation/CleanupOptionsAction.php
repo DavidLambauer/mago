@@ -6,6 +6,7 @@ declare(strict_types=1);
 
 namespace MagoAssistant\Mago\Service\Skills\Catalog\LayeredNavigation;
 
+use Magento\Framework\Exception\LocalizedException;
 use MagoAssistant\Mago\Api\Skill\ActionInterface;
 use MagoAssistant\Mago\Service\Privacy\PiiClass;
 
@@ -15,11 +16,12 @@ use MagoAssistant\Mago\Service\Privacy\PiiClass;
  */
 class CleanupOptionsAction implements ActionInterface
 {
-    /** Options listed per group */
+    /** Unused options listed; unused_count still counts them all */
     private const UNUSED_SHOWN = 50;
 
     public function __construct(
-        private readonly FilterAttributes $filterAttributes
+        private readonly FilterAttributes $filterAttributes,
+        private readonly OptionSelection $optionSelection
     ) {
     }
 
@@ -69,10 +71,10 @@ class CleanupOptionsAction implements ActionInterface
 
     public function execute(array $params, int $adminUserId): array
     {
-        $code = trim((string)($params['attribute'] ?? ''));
-        $attribute = $code === '' ? null : $this->filterAttributes->attribute($code);
-        if ($attribute === null) {
-            return ['error' => sprintf('There is no product attribute "%s". Use list_filters for the codes.', $code)];
+        try {
+            $attribute = $this->optionSelection->attribute($params);
+        } catch (LocalizedException $e) {
+            return ['error' => $e->getMessage()];
         }
         if (!in_array($attribute['input'], FilterAttributes::OPTION_INPUTS, true)) {
             return ['error' => sprintf(

@@ -10,6 +10,7 @@ use Magento\Catalog\Api\ProductAttributeOptionManagementInterface;
 use Magento\Framework\Exception\LocalizedException;
 use MagoAssistant\Mago\Api\Skill\IrreversibleActionInterface;
 use MagoAssistant\Mago\Api\Skill\ValidatingActionInterface;
+use MagoAssistant\Mago\Service\Error\ErrorReporter;
 use MagoAssistant\Mago\Service\Privacy\PiiClass;
 
 /**
@@ -20,7 +21,8 @@ class DeleteOptionsAction implements IrreversibleActionInterface, ValidatingActi
     public function __construct(
         private readonly FilterAttributes $filterAttributes,
         private readonly OptionSelection $optionSelection,
-        private readonly ProductAttributeOptionManagementInterface $optionManagement
+        private readonly ProductAttributeOptionManagementInterface $optionManagement,
+        private readonly ErrorReporter $errorReporter
     ) {
     }
 
@@ -67,7 +69,8 @@ class DeleteOptionsAction implements IrreversibleActionInterface, ValidatingActi
 
     public function getInstructions(): string
     {
-        return '';
+        return 'When an error comes back with deleted, say which options were deleted before it failed and which '
+            . 'were not.';
     }
 
     public function getImpacts(array $params, int $adminUserId): array
@@ -104,11 +107,25 @@ class DeleteOptionsAction implements IrreversibleActionInterface, ValidatingActi
     {
         try {
             [$attribute, $labels] = $this->prepare($params);
-            foreach (array_keys($labels) as $optionId) {
-                $this->optionManagement->delete($attribute['code'], (string)$optionId);
-            }
         } catch (LocalizedException $e) {
             return ['error' => $e->getMessage()];
+        }
+
+        // Each option is deleted on its own, so one that fails leaves the ones before it deleted.
+        $deleted = [];
+        foreach ($labels as $optionId => $label) {
+            try {
+                $this->optionManagement->delete($attribute['code'], (string)$optionId);
+            } catch (\Exception $e) {
+                return [
+                    'error' => sprintf('Deleting "%s" failed: ', $label)
+                        . $this->errorReporter->reportToolFailure('layered_navigation delete_options', $e),
+                    'attribute' => $attribute['code'],
+                    'deleted' => array_values($deleted),
+                    'not_deleted' => array_values(array_diff_key($labels, $deleted)),
+                ];
+            }
+            $deleted[$optionId] = $label;
         }
 
         return [

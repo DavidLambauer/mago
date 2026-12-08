@@ -12,6 +12,7 @@ use Magento\Framework\App\ResourceConnection;
 use Magento\Framework\Event\ManagerInterface as EventManager;
 use Magento\Framework\Indexer\CacheContext;
 use Magento\Framework\Indexer\IndexerRegistry;
+use MagoAssistant\Mago\Service\Error\ErrorReporter;
 
 /**
  * Moves every product from some options of an attribute to one other option, then deletes the
@@ -26,13 +27,17 @@ class OptionMerger
     /** Indexers that hold attribute values: layered navigation and search */
     public const INDEXERS = ['catalog_product_attribute', 'catalogsearch_fulltext'];
 
+    /** Value rows updated per query in a multiselect merge */
+    private const BATCH_SIZE = 500;
+
     public function __construct(
         private readonly FilterAttributes $filterAttributes,
         private readonly ResourceConnection $resource,
         private readonly ProductAttributeOptionManagementInterface $optionManagement,
         private readonly IndexerRegistry $indexerRegistry,
         private readonly CacheContext $cacheContext,
-        private readonly EventManager $eventManager
+        private readonly EventManager $eventManager,
+        private readonly ErrorReporter $errorReporter
     ) {
     }
 
@@ -40,8 +45,9 @@ class OptionMerger
      * @param array $attribute From FilterAttributes::attributes(), an option input
      * @param int $targetId Option the products keep
      * @param int[] $sourceIds Options the products move away from; deleted afterwards
-     * @return array{products: int[], not_deleted: int[]} Entity ids of the products that changed; options
-     *     that could not be deleted after their products moved (they are empty now)
+     * @return array{products: int[], not_deleted: int[], follow_up_failed: bool} Entity ids of the products
+     *     that changed; options that could not be deleted after their products moved (they are empty now);
+     *     whether marking the indexers or cleaning the cache failed after the products moved
      * @throws \Exception When the rewrite fails; nothing is changed then
      */
     public function merge(array $attribute, int $targetId, array $sourceIds): array
@@ -78,19 +84,27 @@ class OptionMerger
                 $notDeleted[] = $sourceId;
             }
         }
-        foreach (self::INDEXERS as $indexerId) {
-            $this->indexerRegistry->get($indexerId)->invalidate();
-        }
-        if ($productIds !== []) {
-            $this->cacheContext->registerEntities(Product::CACHE_TAG, $productIds);
-            $this->eventManager->dispatch('clean_cache_by_tags', ['object' => $this->cacheContext]);
+        // Past the commit nothing rolls back, so a failure here is reported, not thrown.
+        $followUpFailed = false;
+        try {
+            foreach (self::INDEXERS as $indexerId) {
+                $this->indexerRegistry->get($indexerId)->invalidate();
+            }
+            if ($productIds !== []) {
+                $this->cacheContext->registerEntities(Product::CACHE_TAG, $productIds);
+                $this->eventManager->dispatch('clean_cache_by_tags', ['object' => $this->cacheContext]);
+            }
+        } catch (\Exception $e) {
+            $this->errorReporter->log('layered_navigation merge_options after the merge', $e);
+            $followUpFailed = true;
         }
 
-        return ['products' => $productIds, 'not_deleted' => $notDeleted];
+        return ['products' => $productIds, 'not_deleted' => $notDeleted, 'follow_up_failed' => $followUpFailed];
     }
 
     /**
-     * A multiselect stores "12,15,18": swap the source ids for the target, without repeating it
+     * A multiselect stores "12,15,18": swap the source ids for the target, without repeating it. Rows
+     * that end up with the same list are written in one query, so the transaction stays short.
      *
      * @param string $table
      * @param int $attributeId
@@ -112,16 +126,18 @@ class OptionMerger
                 ->where(implode(' OR ', $matches))
         );
         $sources = array_map('strval', $sourceIds);
+        $byList = [];
         foreach ($rows as $valueId => $value) {
             $ids = array_map(
                 static fn (string $id) => in_array($id, $sources, true) ? (string)$targetId : $id,
                 array_map('trim', explode(',', (string)$value))
             );
-            $connection->update(
-                $table,
-                ['value' => implode(',', array_values(array_unique($ids)))],
-                ['value_id = ?' => (int)$valueId]
-            );
+            $byList[implode(',', array_values(array_unique($ids)))][] = (int)$valueId;
+        }
+        foreach ($byList as $list => $valueIds) {
+            foreach (array_chunk($valueIds, self::BATCH_SIZE) as $batch) {
+                $connection->update($table, ['value' => (string)$list], ['value_id IN (?)' => $batch]);
+            }
         }
     }
 }

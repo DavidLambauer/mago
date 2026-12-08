@@ -9,6 +9,7 @@ namespace MagoAssistant\Mago\Service\Skills\Catalog\LayeredNavigation;
 use Magento\Framework\Exception\LocalizedException;
 use MagoAssistant\Mago\Api\Skill\IrreversibleActionInterface;
 use MagoAssistant\Mago\Api\Skill\ValidatingActionInterface;
+use MagoAssistant\Mago\Service\Error\ErrorReporter;
 use MagoAssistant\Mago\Service\Privacy\PiiClass;
 
 /**
@@ -22,7 +23,8 @@ class MergeOptionsAction implements IrreversibleActionInterface, ValidatingActio
     public function __construct(
         private readonly FilterAttributes $filterAttributes,
         private readonly OptionSelection $optionSelection,
-        private readonly OptionMerger $optionMerger
+        private readonly OptionMerger $optionMerger,
+        private readonly ErrorReporter $errorReporter
     ) {
     }
 
@@ -108,7 +110,7 @@ class MergeOptionsAction implements IrreversibleActionInterface, ValidatingActio
             implode(', ', array_map(static fn (string $label) => '"' . $label . '"', $sources)),
             $attribute['label']
         );
-        $impacts[] = 'Marks the catalog_product_attribute and catalogsearch_fulltext indexers for a rebuild.';
+        $impacts[] = sprintf('Marks the %s indexers for a rebuild.', implode(' and ', OptionMerger::INDEXERS));
 
         return $impacts;
     }
@@ -131,8 +133,9 @@ class MergeOptionsAction implements IrreversibleActionInterface, ValidatingActio
             $merged = $this->optionMerger->merge($attribute, (int)$params['target_option_id'], array_keys($sources));
         } catch (LocalizedException $e) {
             return ['error' => $e->getMessage()];
-        } catch (\Exception) {
-            return ['error' => 'The merge failed and was rolled back; no product changed.'];
+        } catch (\Exception $e) {
+            return ['error' => 'The merge failed and was rolled back; no product changed. '
+                . $this->errorReporter->reportToolFailure('layered_navigation merge_options', $e)];
         }
 
         $result = [
@@ -141,9 +144,15 @@ class MergeOptionsAction implements IrreversibleActionInterface, ValidatingActio
             'kept' => $target,
             'merged' => array_values($sources),
             'products_changed' => count($merged['products']),
-            'message' => 'Merged. The storefront shows it after a reindex of catalog_product_attribute and '
-                . 'catalogsearch_fulltext and a cache flush.',
+            'message' => sprintf(
+                'Merged. The storefront shows it after a reindex of %s and a cache flush.',
+                implode(' and ', OptionMerger::INDEXERS)
+            ),
         ];
+        if ($merged['follow_up_failed']) {
+            $result['message'] .= ' The products moved, but marking the indexers or cleaning the cache failed '
+                . '(see var/log/mago-error.log): reindex and flush the cache by hand.';
+        }
         if ($merged['not_deleted'] !== []) {
             $result['not_deleted'] = array_values(array_intersect_key($sources, array_flip($merged['not_deleted'])));
             $result['message'] .= ' The products moved, but these options could not be deleted and are now empty: '

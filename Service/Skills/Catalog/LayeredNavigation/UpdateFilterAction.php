@@ -25,7 +25,7 @@ use MagoAssistant\Mago\Service\Privacy\PiiClass;
 class UpdateFilterAction implements ValidatingActionInterface, CautionedActionInterface
 {
     public function __construct(
-        private readonly FilterAttributes $filterAttributes,
+        private readonly OptionSelection $optionSelection,
         private readonly ProductAttributeRepositoryInterface $attributeRepository,
         private readonly AttributeResource $attributeResource
     ) {
@@ -154,8 +154,10 @@ class UpdateFilterAction implements ValidatingActionInterface, CautionedActionIn
             'success' => true,
             'attribute' => $attribute['code'],
             'changed' => array_keys($changes),
-            'message' => 'Saved. The storefront shows it after a reindex of catalog_product_attribute and '
-                . 'catalogsearch_fulltext and a cache flush.',
+            'message' => sprintf(
+                'Saved. The storefront shows it after a reindex of %s and a cache flush.',
+                implode(' and ', OptionMerger::INDEXERS)
+            ),
         ];
     }
 
@@ -168,13 +170,7 @@ class UpdateFilterAction implements ValidatingActionInterface, CautionedActionIn
      */
     private function changes(array $params): array
     {
-        $code = trim((string)($params['attribute'] ?? ''));
-        $attribute = $code === '' ? null : $this->filterAttributes->attribute($code);
-        if ($attribute === null) {
-            throw new LocalizedException(
-                __('There is no product attribute "%1". Use list_filters for the codes.', $code)
-            );
-        }
+        $attribute = $this->optionSelection->attribute($params);
 
         $changes = [];
         if (isset($params['filterable'])) {

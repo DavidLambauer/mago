@@ -24,11 +24,17 @@ class AuditFiltersAction implements ActionInterface
     /** A candidate filter needs at least this share filled ... */
     public const CANDIDATE_FILL_RATE = 50;
 
-    /** ... and between 2 and this many options in use */
+    /** ... and at least this many options in use ... */
+    public const CANDIDATE_MIN_OPTIONS = 2;
+
+    /** ... and at most this many */
     public const CANDIDATE_MAX_OPTIONS = 30;
 
     /** Empty options listed per filter */
     private const EMPTY_OPTIONS_SHOWN = 10;
+
+    /** Most used options listed per filter */
+    private const TOP_OPTIONS_SHOWN = 5;
 
     public function __construct(
         private readonly FilterAttributes $filterAttributes,
@@ -54,7 +60,8 @@ class AuditFiltersAction implements ActionInterface
         return [
             'category' => [
                 'type' => 'string',
-                'description' => 'audit_filters: category id or exact category name',
+                'description' => 'audit_filters: category id or exact category name; after a '
+                    . 'category_choices answer, the chosen category_id',
             ],
             'store' => [
                 'type' => 'string',
@@ -89,7 +96,9 @@ class AuditFiltersAction implements ActionInterface
             . 'which answers "why does filter X not show option Y". A label both in top_options and in '
             . 'empty_options is a duplicate option: suggest cleanup_options. Then the candidates. Counts follow '
             . 'the storefront: enabled products visible in the catalog, a configurable counting when it or a '
-            . 'variant has the value. Stock is not taken into account.';
+            . 'variant has the value. Stock is not taken into account. When the answer has category_choices '
+            . 'instead, several categories share the name: ask which one, naming each by its path, e.g. '
+            . '"Jackets (Men > Tops)", never by id, and call again with the chosen category_id.';
     }
 
     public function execute(array $params, int $adminUserId): array
@@ -100,14 +109,15 @@ class AuditFiltersAction implements ActionInterface
         }
         $storeId = (int)$store->getId();
         $category = $this->category(trim((string)($params['category'] ?? '')), $storeId);
-        if (isset($category['error'])) {
+        if (!isset($category['id'], $category['name'])) {
             return $category;
         }
 
-        $productIds = $this->filterAttributes->categoryProducts($category['id'], $storeId);
+        $categoryId = (int)$category['id'];
+        $productIds = $this->filterAttributes->categoryProducts($categoryId, $storeId);
         $result = [
-            'category' => $category['name'],
-            'category_id' => $category['id'],
+            'category' => (string)$category['name'],
+            'category_id' => $categoryId,
             'store_code' => (string)$store->getCode(),
             'product_count' => count($productIds),
         ];
@@ -118,7 +128,11 @@ class AuditFiltersAction implements ActionInterface
             ];
         }
 
-        $attributes = $this->filterAttributes->attributes(false);
+        // Only filters and possible filters are counted; descriptions and other text never are
+        $attributes = array_filter(
+            $this->filterAttributes->attributes(),
+            fn (array $attribute) => $attribute['is_filterable'] > 0 || $this->couldBeFilter($attribute)
+        );
         $children = $this->filterAttributes->children($productIds);
         $allIds = array_values(array_unique(array_merge($productIds, ...array_values($children))));
         $values = $this->filterAttributes->values($attributes, $allIds, $storeId);
@@ -127,9 +141,6 @@ class AuditFiltersAction implements ActionInterface
         $candidates = [];
         foreach ($attributes as $attributeId => $attribute) {
             $isFilter = $attribute['is_filterable'] > 0;
-            if (!$isFilter && !$this->couldBeFilter($attribute)) {
-                continue;
-            }
             $usage = $this->usage($productIds, $children, $values[$attributeId] ?? []);
             $fillRate = (int)round(100 * $usage['with_value'] / count($productIds));
             if ($isFilter) {
@@ -138,7 +149,7 @@ class AuditFiltersAction implements ActionInterface
             }
             $optionsUsed = count($usage['per_option']);
             $isCandidate = $fillRate >= self::CANDIDATE_FILL_RATE
-                && $optionsUsed >= 2
+                && $optionsUsed >= self::CANDIDATE_MIN_OPTIONS
                 && $optionsUsed <= self::CANDIDATE_MAX_OPTIONS;
             if ($isCandidate) {
                 $candidates[] = [
@@ -224,10 +235,11 @@ class AuditFiltersAction implements ActionInterface
                 $filter['empty_option_count'] = count($empty);
             }
             arsort($used);
+            $top = array_slice($used, 0, self::TOP_OPTIONS_SHOWN, true);
             $filter['top_options'] = array_map(
                 static fn ($optionId, int $count) => ['option' => $options[(int)$optionId], 'products' => $count],
-                array_keys(array_slice($used, 0, 5, true)),
-                array_slice($used, 0, 5, true)
+                array_keys($top),
+                $top
             );
         }
         $filter['flags'] = $flags;
@@ -257,11 +269,12 @@ class AuditFiltersAction implements ActionInterface
     }
 
     /**
-     * The category named by id or exact name
+     * The category named by id or exact name; several with that name come back as a choice, not an error,
+     * because asking which one is a normal answer
      *
      * @param string $reference
      * @param int $storeId
-     * @return array{id: int, name: string}|array{error: string}
+     * @return array<string, mixed> The category's id and name, an error, or category_choices
      */
     private function category(string $reference, int $storeId): array
     {
@@ -276,10 +289,19 @@ class AuditFiltersAction implements ActionInterface
             return ['error' => sprintf('There is no category "%s".', $reference)];
         }
 
-        return ['error' => sprintf(
-            'Several categories are called "%s": ids %s. Ask which one.',
-            $reference,
-            implode(', ', array_column($matches, 'id'))
-        )];
+        return [
+            'message' => sprintf(
+                'Several categories are called "%s". Ask which one, naming each by its path.',
+                $reference
+            ),
+            'category_choices' => array_map(
+                static fn (array $match) => [
+                    'category_id' => $match['id'],
+                    'name' => $match['name'],
+                    'path' => $match['path'],
+                ],
+                $matches
+            ),
+        ];
     }
 }

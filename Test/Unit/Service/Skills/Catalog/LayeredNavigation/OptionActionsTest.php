@@ -9,11 +9,16 @@ namespace MagoAssistant\Mago\Test\Unit\Service\Skills\Catalog\LayeredNavigation;
 use Magento\Catalog\Api\ProductAttributeRepositoryInterface;
 use Magento\Catalog\Model\ResourceModel\Attribute as AttributeResource;
 use Magento\Catalog\Api\ProductAttributeOptionManagementInterface;
+use Magento\Framework\Serialize\Serializer\Json;
+use MagoAssistant\Mago\Logger\ErrorLogger;
+use MagoAssistant\Mago\Service\Error\ErrorReporter;
+use MagoAssistant\Mago\Service\Privacy\PiiHeuristic;
 use MagoAssistant\Mago\Service\Skills\Catalog\LayeredNavigation\CleanupOptionsAction;
 use MagoAssistant\Mago\Service\Skills\Catalog\LayeredNavigation\DeleteOptionsAction;
 use MagoAssistant\Mago\Service\Skills\Catalog\LayeredNavigation\FilterAttributes;
 use MagoAssistant\Mago\Service\Skills\Catalog\LayeredNavigation\OptionSelection;
 use MagoAssistant\Mago\Service\Skills\Catalog\LayeredNavigation\UpdateFilterAction;
+use MagoAssistant\Mago\Test\Unit\Fakes\FakeLogger;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
@@ -77,7 +82,9 @@ class OptionActionsTest extends TestCase
     #[Test]
     public function cleanupGroupsDuplicatesAndSuggestsTheOptionWithMostProducts(): void
     {
-        $result = (new CleanupOptionsAction($this->filterAttributes()))->execute(['attribute' => 'resolution'], 1);
+        $filterAttributes = $this->filterAttributes();
+        $result = (new CleanupOptionsAction($filterAttributes, new OptionSelection($filterAttributes)))
+            ->execute(['attribute' => 'resolution'], 1);
 
         self::assertCount(1, $result['duplicate_groups']);
         self::assertSame(102, $result['duplicate_groups'][0]['suggested_target']);
@@ -104,6 +111,28 @@ class OptionActionsTest extends TestCase
 
         self::assertNull($action->findRefusal($params));
         self::assertSame('Deletes 1 option(s) of "Resolution": "24 MP".', $action->getImpacts($params, 1)[0]);
+    }
+
+    #[Test]
+    public function aDeleteThatFailsHalfwaySaysWhichOptionsAreGone(): void
+    {
+        $optionManagement = $this->createStub(ProductAttributeOptionManagementInterface::class);
+        $optionManagement->method('delete')->willReturnCallback(
+            static fn (string $code, string $optionId): bool => $optionId === '104'
+                ? throw new \RuntimeException('Lock wait timeout')
+                : true
+        );
+        $filterAttributes = $this->createStub(FilterAttributes::class);
+        $filterAttributes->method('attribute')->willReturn(self::RESOLUTION);
+        $filterAttributes->method('options')->willReturn(self::OPTIONS);
+        $filterAttributes->method('optionProductCounts')->willReturn([]);
+
+        $result = $this->deleteAction($filterAttributes, $optionManagement)
+            ->execute(['attribute' => 'resolution', 'option_ids' => [105, 104, 103]], 1);
+
+        self::assertStringStartsWith('Deleting "12 MP" failed: The tool failed unexpectedly.', $result['error']);
+        self::assertSame(['8mp'], $result['deleted']);
+        self::assertSame(['12 MP', '24 MP'], $result['not_deleted']);
     }
 
     #[Test]
@@ -174,21 +203,24 @@ class OptionActionsTest extends TestCase
         );
     }
 
-    private function deleteAction(): DeleteOptionsAction
-    {
-        $filterAttributes = $this->filterAttributes();
+    private function deleteAction(
+        ?FilterAttributes $filterAttributes = null,
+        ?ProductAttributeOptionManagementInterface $optionManagement = null
+    ): DeleteOptionsAction {
+        $filterAttributes ??= $this->filterAttributes();
 
         return new DeleteOptionsAction(
             $filterAttributes,
             new OptionSelection($filterAttributes),
-            $this->createStub(ProductAttributeOptionManagementInterface::class)
+            $optionManagement ?? $this->createStub(ProductAttributeOptionManagementInterface::class),
+            new ErrorReporter(new ErrorLogger(new FakeLogger(), new Json()), new PiiHeuristic())
         );
     }
 
     private function updateAction(): UpdateFilterAction
     {
         return new UpdateFilterAction(
-            $this->filterAttributes(),
+            new OptionSelection($this->filterAttributes()),
             $this->createStub(ProductAttributeRepositoryInterface::class),
             $this->createStub(AttributeResource::class)
         );

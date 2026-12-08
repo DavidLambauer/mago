@@ -22,7 +22,7 @@ use MagoAssistant\Mago\Service\Privacy\PiiClass;
 class RenameFilterAction implements ValidatingActionInterface
 {
     public function __construct(
-        private readonly FilterAttributes $filterAttributes,
+        private readonly OptionSelection $optionSelection,
         private readonly ProductAttributeRepositoryInterface $attributeRepository,
         private readonly AttributeResource $attributeResource
     ) {
@@ -115,13 +115,7 @@ class RenameFilterAction implements ValidatingActionInterface
      */
     private function prepare(array $params): array
     {
-        $code = trim((string)($params['attribute'] ?? ''));
-        $attribute = $code === '' ? null : $this->filterAttributes->attribute($code);
-        if ($attribute === null) {
-            throw new LocalizedException(
-                __('There is no product attribute "%1". Use list_filters for the codes.', $code)
-            );
-        }
+        $attribute = $this->optionSelection->attribute($params);
         $label = trim((string)($params['label'] ?? ''));
         if ($label === '') {
             throw new LocalizedException(__('Give "label": the new name.'));

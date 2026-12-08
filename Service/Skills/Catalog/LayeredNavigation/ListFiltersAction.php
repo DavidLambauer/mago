@@ -67,7 +67,7 @@ class ListFiltersAction implements ActionInterface
 
     public function execute(array $params, int $adminUserId): array
     {
-        $attributes = $this->filterAttributes->attributes(true);
+        $attributes = $this->filterAttributes->filters();
         [$sets, $setCount] = $this->filterAttributes->attributeSets(array_keys($attributes));
 
         $filters = [];
