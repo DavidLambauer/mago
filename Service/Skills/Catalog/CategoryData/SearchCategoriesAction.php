@@ -143,7 +143,7 @@ class SearchCategoriesAction implements ActionInterface
                 $matches[$id] = [
                     'category_id' => $id,
                     'name' => $category['name'],
-                    'path' => EmptyCategoriesReport::breadcrumb($categories, $category['path'], $id, $rootId),
+                    'path' => CategoryTree::breadcrumb($categories, $category['path'], $id, $rootId),
                     'level' => $category['level'],
                     'is_active' => $category['is_active'],
                     'is_anchor' => $category['is_anchor'],
