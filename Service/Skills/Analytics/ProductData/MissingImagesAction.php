@@ -7,11 +7,13 @@ declare(strict_types=1);
 namespace MagoAssistant\Mago\Service\Skills\Analytics\ProductData;
 
 use Magento\Catalog\Api\ProductTypeListInterface;
+use Magento\Store\Api\Data\StoreInterface;
 use MagoAssistant\Mago\Api\Skill\ActionInterface;
 use MagoAssistant\Mago\Service\Privacy\PiiClass;
 use MagoAssistant\Mago\Service\Skills\Analytics\ProductData;
 use MagoAssistant\Mago\Service\Skills\Catalog\CategoryData\ActiveStores;
 use MagoAssistant\Mago\Service\Skills\ResultLimit;
+use MagoAssistant\Mago\Service\Store\ThemeImageRoles;
 use MagoAssistant\Mago\Service\Url\SecureAdminUrl;
 
 /**
@@ -25,7 +27,8 @@ class MissingImagesAction implements ActionInterface
         private readonly MissingImagesReport $report,
         private readonly ActiveStores $activeStores,
         private readonly ProductTypeListInterface $productTypes,
-        private readonly SecureAdminUrl $secureAdminUrl
+        private readonly SecureAdminUrl $secureAdminUrl,
+        private readonly ThemeImageRoles $imageRoles
     ) {
     }
 
@@ -37,7 +40,8 @@ class MissingImagesAction implements ActionInterface
     public function getDescription(): string
     {
         return 'Products a store view shows without an image: no gallery images at all, every gallery image '
-            . 'hidden in that store view, or no base image set. By default only live products (enabled, in the '
+            . 'hidden in that store view, or no image set for an image role the theme of that store view shows, '
+            . 'read from its view.xml. By default only live products (enabled, in the '
             . 'website, visible in the catalog), which leaves out the simple products behind a configurable; '
             . 'only_live false checks every product and type narrows it to one product type. Checks every '
             . 'active store view, or the one given by store';
@@ -86,6 +90,7 @@ class MissingImagesAction implements ActionInterface
             'type' => [PiiClass::PUBLIC],
             'store_code' => [PiiClass::PUBLIC],
             'store_name' => [PiiClass::PUBLIC],
+            'image_roles' => [PiiClass::PUBLIC],
             'product_count' => [PiiClass::PUBLIC],
             'shown' => [PiiClass::PUBLIC],
             'is_partial' => [PiiClass::PUBLIC],
@@ -94,6 +99,7 @@ class MissingImagesAction implements ActionInterface
             'status' => [PiiClass::PUBLIC],
             'visibility' => [PiiClass::PUBLIC],
             'reason' => [PiiClass::PUBLIC],
+            'missing_roles' => [PiiClass::PUBLIC],
             'missing_in_stores' => [PiiClass::PUBLIC],
             'admin_url' => [PiiClass::TOKENISE, 'url'],
         ];
@@ -104,8 +110,10 @@ class MissingImagesAction implements ActionInterface
         return 'Lead with product_count and the per-store totals, then a table with SKU linked with admin_url, '
             . 'name, reason and the store views. Write each admin_url token exactly as it came back. reason '
             . '"no_gallery" means the product has no gallery images; "all_disabled" means every gallery image is '
-            . 'hidden in that store view; "no_base_image" means it has images to show, but none is set as the base '
-            . 'image there. A product is listed once per reason, so it appears twice when its store views differ. '
+            . 'hidden in that store view; "no_role_image" means it has images to show, but none is set there for '
+            . 'the image roles in missing_roles, which the theme of that store view uses in places such as listings '
+            . 'or the cart. image_roles on a store total are the roles its theme uses. A product is listed once per '
+            . 'reason and missing roles, so it appears twice when its store views differ. '
             . 'product_count is the highest per-store count; the per-store counts are exact. Say whether only_live '
             . 'was on, and name the product type when type was given. When is_partial is true, say the table shows '
             . 'part of the products, and that a row may not name every store view it is missing in, since each store '
@@ -130,12 +138,16 @@ class MissingImagesAction implements ActionInterface
         $onlyLive = filter_var($params['only_live'] ?? true, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE) ?? true;
         $limit = ResultLimit::fromParams($params, self::DEFAULT_LIMIT);
         $storeTotals = [];
-        /** @var array<int,array<string,list<string>>> $byProduct product id => reason => store codes */
+        /** @var array<int,array<string,array{reason:string,missing_roles:list<string>,stores:list<string>}>> $byProduct
+         *     product id => reason and missing roles => the store views */
         $byProduct = [];
         foreach ($stores as $store) {
+            // #394: the roles its theme reads images from, not a fixed list
+            $roles = $this->imageRoles->forStore((int)$store->getId());
             $result = $this->report->forStore(
                 (int)$store->getId(),
                 (int)$store->getWebsiteId(),
+                $roles,
                 $onlyLive,
                 $type,
                 $limit
@@ -144,35 +156,40 @@ class MissingImagesAction implements ActionInterface
             $storeTotals[] = [
                 'store_code' => (string)$store->getCode(),
                 'store_name' => (string)$store->getName(),
+                'image_roles' => implode(', ', $roles),
                 'product_count' => $result['count'],
             ];
             foreach ($result['reasons'] as $productId => $reason) {
-                $byProduct[$productId][$reason][] = (string)$store->getCode();
+                $missingRoles = $result['missing_roles'][$productId] ?? [];
+                $key = $reason . ':' . implode(',', $missingRoles);
+                $byProduct[$productId][$key] ??= [
+                    'reason' => $reason,
+                    'missing_roles' => $missingRoles,
+                    'stores' => [],
+                ];
+                $byProduct[$productId][$key]['stores'][] = (string)$store->getCode();
             }
         }
 
         $rows = [];
-        foreach ($byProduct as $productId => $reasons) {
-            foreach ($reasons as $reason => $storeCodes) {
-                $rows[] = ['product_id' => $productId, 'reason' => $reason, 'stores' => $storeCodes];
+        foreach ($byProduct as $productId => $productRows) {
+            foreach ($productRows as $row) {
+                $rows[] = ['product_id' => $productId] + $row;
             }
         }
         $isCut = count($rows) > $limit || $this->hasUnlistedProducts($storeTotals, $byProduct);
         $rows = array_slice($rows, 0, $limit);
 
-        // Names and status as the first checked store view shows them.
-        $details = $rows === [] ? [] : $this->report->details(
-            array_values(array_unique(array_column($rows, 'product_id'))),
-            (int)$stores[0]->getId()
-        );
+        $details = $this->details($rows, $stores);
         $shown = [];
-        foreach ($rows as $row) {
-            $product = $details[$row['product_id']] ?? null;
+        foreach ($rows as $i => $row) {
+            $product = $details[$i];
             if ($product === null) {
                 continue;
             }
             $shown[] = $product + [
                 'reason' => $row['reason'],
+                'missing_roles' => implode(', ', $row['missing_roles']),
                 'missing_in_stores' => implode(', ', $row['stores']),
                 'admin_url' => $this->secureAdminUrl->getUrl('catalog/product/edit', ['id' => $row['product_id']]),
             ];
@@ -188,6 +205,36 @@ class MissingImagesAction implements ActionInterface
             'is_partial' => $isCut || count($shown) < count($rows),
             'products' => $shown,
         ];
+    }
+
+    /**
+     * Name, status and visibility of each row's product as the first store view the row is listed
+     * for shows them (#393): another checked store view can have it disabled or named differently.
+     *
+     * @param list<array{product_id:int,reason:string,missing_roles:list<string>,stores:list<string>}> $rows
+     * @param list<StoreInterface> $stores The checked store views
+     * @return list<array<string,string>|null> Per row, null when the product is gone
+     */
+    private function details(array $rows, array $stores): array
+    {
+        $storeIds = [];
+        foreach ($stores as $store) {
+            $storeIds[(string)$store->getCode()] = (int)$store->getId();
+        }
+
+        $productIds = [];
+        foreach ($rows as $row) {
+            $productIds[$storeIds[$row['stores'][0]]][] = $row['product_id'];
+        }
+        $details = [];
+        foreach ($productIds as $storeId => $ids) {
+            $details[$storeId] = $this->report->details(array_values(array_unique($ids)), $storeId);
+        }
+
+        return array_map(
+            static fn (array $row): ?array => $details[$storeIds[$row['stores'][0]]][$row['product_id']] ?? null,
+            $rows
+        );
     }
 
     /**
@@ -220,13 +267,13 @@ class MissingImagesAction implements ActionInterface
     /**
      * Whether a store view counted more products than made it into the per-store scan results.
      *
-     * @param list<array{store_code:string,store_name:string,product_count:int}> $storeTotals
-     * @param array<int,array<string,list<string>>> $byProduct
+     * @param list<array{store_code:string,store_name:string,image_roles:string,product_count:int}> $storeTotals
+     * @param array<int,array<string,array{reason:string,missing_roles:list<string>,stores:list<string>}>> $byProduct
      */
     private function hasUnlistedProducts(array $storeTotals, array $byProduct): bool
     {
         $listedPerStore = array_count_values(array_merge(...array_map(
-            static fn (array $reasons): array => array_values(array_unique(array_merge(...array_values($reasons)))),
+            static fn (array $rows): array => array_values(array_unique(array_merge(...array_column($rows, 'stores')))),
             array_values($byProduct)
         )));
 

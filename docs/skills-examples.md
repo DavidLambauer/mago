@@ -81,6 +81,7 @@ Which attributes are populated for the least number of SKUs?
 How complete are the attributes of the Bag attribute set, including Magento's own attributes?
 Which products have no image?
 Which configurable products are missing a base image in the nl store view?
+Which products have no small image for the category listings?
 ```
 
 ### category_data (read-only)

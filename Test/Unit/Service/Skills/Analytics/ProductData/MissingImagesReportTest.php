@@ -49,8 +49,8 @@ final class MissingImagesReportTest extends TestCase
     /** @var list<string> */
     private array $queries = [];
 
-    /** @var array<int|string,string> */
-    private array $fetchPairs = [];
+    /** @var list<array<string,string>> What the product scan returns */
+    private array $scanRows = [];
 
     /** @var list<array<string,mixed>> */
     private array $fetchAll = [];
@@ -65,32 +65,91 @@ final class MissingImagesReportTest extends TestCase
     private string $linkField = 'entity_id';
 
     /**
-     * A product counts without a gallery image the store view shows, or without a base image; the
-     * reason names the first of the three that applies.
+     * A product counts without a gallery image the store view shows, or without an image for one of
+     * the roles; the reason names the first of the three that applies.
      */
     #[Test]
     public function productsWithoutAShownImageOrABaseImageAreFoundWithTheirReason(): void
     {
-        $this->fetchPairs = ['7' => MissingImagesReport::REASON_ALL_DISABLED];
+        $this->scanRows = [
+            ['entity_id' => '7', 'reason' => MissingImagesReport::REASON_ALL_DISABLED, 'missing_roles' => ''],
+        ];
         $this->count = 4;
 
-        $result = $this->report()->forStore(3, 2, false, null, 50);
+        $result = $this->report()->forStore(3, 2, ['image'], false, null, 50);
 
-        self::assertSame(['count' => 4, 'reasons' => [7 => MissingImagesReport::REASON_ALL_DISABLED]], $result);
+        self::assertSame(
+            ['count' => 4, 'reasons' => [7 => MissingImagesReport::REASON_ALL_DISABLED], 'missing_roles' => []],
+            $result
+        );
         $sql = $this->scanQueries()[0];
         self::assertStringContainsString(
             'CASE WHEN NOT ' . self::ANY_IMAGE . " THEN 'no_gallery' WHEN NOT EXISTS",
             $sql
         );
-        self::assertStringContainsString("THEN 'all_disabled' ELSE 'no_base_image' END AS `reason`", $sql);
+        self::assertStringContainsString("THEN 'all_disabled' ELSE 'no_role_image' END AS `reason`", $sql);
         self::assertStringContainsString('WHERE (NOT EXISTS (SELECT 1', $sql);
         self::assertStringContainsString(
-            ' OR ' . self::BASE_IMAGE . ' IS NULL OR ' . self::BASE_IMAGE . " IN ('', 'no_selection'))",
+            ' OR (' . self::BASE_IMAGE . ' IS NULL OR ' . self::BASE_IMAGE . " IN ('', 'no_selection')))",
             $sql
         );
         self::assertStringContainsString('image_s.attribute_id = 87 AND image_s.store_id = 3', $sql);
         self::assertStringContainsString('ORDER BY `cpe`.`sku` ASC', $sql);
         self::assertStringEndsWith('LIMIT 50', $sql);
+    }
+
+    /**
+     * #394: every role the theme shows is checked, and a product showing images names the roles
+     * that have none
+     */
+    #[Test]
+    public function everyRoleIsCheckedAndTheOnesWithoutAnImageAreNamed(): void
+    {
+        $this->scanRows = [
+            ['entity_id' => '7', 'reason' => MissingImagesReport::REASON_NO_ROLE_IMAGE,
+                'missing_roles' => 'small_image,thumbnail'],
+            ['entity_id' => '8', 'reason' => MissingImagesReport::REASON_NO_GALLERY,
+                'missing_roles' => 'image,small_image,thumbnail'],
+        ];
+
+        $result = $this->report()->forStore(3, 2, ['image', 'small_image', 'thumbnail'], false, null, 50);
+
+        self::assertSame(
+            [7 => MissingImagesReport::REASON_NO_ROLE_IMAGE, 8 => MissingImagesReport::REASON_NO_GALLERY],
+            $result['reasons']
+        );
+        self::assertSame([7 => ['small_image', 'thumbnail']], $result['missing_roles']);
+        $sql = $this->scanQueries()[0];
+        $noImage = [];
+        foreach (['image', 'small_image', 'thumbnail'] as $role) {
+            self::assertStringContainsString($role . '_s.store_id = 3', $sql);
+            $value = 'IFNULL(' . $role . '_s.value, ' . $role . '_d.value)';
+            $noImage[$role] = '(' . $value . ' IS NULL OR ' . $value . " IN ('', 'no_selection'))";
+        }
+        self::assertStringContainsString(' OR ' . implode(' OR ', $noImage) . ')', $sql);
+        self::assertStringContainsString(
+            "CONCAT_WS(',', CASE WHEN " . $noImage['image'] . " THEN 'image' END, CASE WHEN "
+                . $noImage['small_image'] . " THEN 'small_image' END, CASE WHEN " . $noImage['thumbnail']
+                . " THEN 'thumbnail' END) AS `missing_roles`",
+            $sql
+        );
+    }
+
+    /**
+     * Store views whose themes show other roles do not share a scan, even with the same values
+     */
+    #[Test]
+    public function storeViewsWhoseThemesShowOtherRolesGetTheirOwnScan(): void
+    {
+        $this->storeValueTables = [];
+        $report = $this->report();
+        $report->forStore(1, 1, ['image', 'small_image'], true, null, 50);
+        $report->forStore(3, 1, ['main_image', 'small_image'], true, null, 50);
+        $report->forStore(4, 1, ['image', 'small_image'], true, null, 50);
+
+        $scans = $this->scanQueries();
+        self::assertCount(2, $scans);
+        self::assertStringContainsString('main_image_s.store_id = 0', $scans[1]);
     }
 
     /**
@@ -100,7 +159,7 @@ final class MissingImagesReportTest extends TestCase
     #[Test]
     public function aGalleryImageIsShownUnlessTheStoreViewOrTheDefaultScopeHidesIt(): void
     {
-        $this->report()->forStore(3, 2, false, null, 50);
+        $this->report()->forStore(3, 2, ['image'], false, null, 50);
 
         $shown = 'EXISTS (SELECT 1 FROM `catalog_product_entity_media_gallery_value_to_entity` AS `mgvte` '
             . 'INNER JOIN `catalog_product_entity_media_gallery` AS `mg` '
@@ -122,7 +181,7 @@ final class MissingImagesReportTest extends TestCase
     #[Test]
     public function theCountRunsWithoutLoadingTheProducts(): void
     {
-        $this->report()->forStore(3, 2, false, null, 5);
+        $this->report()->forStore(3, 2, ['image'], false, null, 5);
 
         $count = array_values(array_filter(
             $this->queries,
@@ -138,7 +197,7 @@ final class MissingImagesReportTest extends TestCase
     #[Test]
     public function onlyLiveProductsAreEnabledVisibleInTheCatalogAndInTheWebsite(): void
     {
-        $this->report()->forStore(3, 2, true, null, 50);
+        $this->report()->forStore(3, 2, ['image'], true, null, 50);
 
         $sql = $this->scanQueries()[0];
         self::assertStringContainsString('cpw.product_id = cpe.entity_id AND cpw.website_id = 2', $sql);
@@ -150,7 +209,7 @@ final class MissingImagesReportTest extends TestCase
     #[Test]
     public function everyProductIsCheckedWhateverItsWebsiteStatusOrVisibility(): void
     {
-        $this->report()->forStore(3, 2, false, null, 50);
+        $this->report()->forStore(3, 2, ['image'], false, null, 50);
 
         $sql = $this->scanQueries()[0];
         self::assertStringNotContainsString('catalog_product_website', $sql);
@@ -162,13 +221,13 @@ final class MissingImagesReportTest extends TestCase
     #[Test]
     public function oneProductTypeCanBeChecked(): void
     {
-        $this->report()->forStore(3, 2, false, 'configurable', 50);
+        $this->report()->forStore(3, 2, ['image'], false, 'configurable', 50);
 
         self::assertStringContainsString("AND (cpe.type_id = 'configurable')", $this->scanQueries()[0]);
     }
 
     /**
-     * Store views without their own base image, gallery, status and visibility values show what the
+     * Store views without their own image role, gallery, status and visibility values show what the
      * default scope shows: those of one website share one scan, read on the default scope.
      */
     #[Test]
@@ -176,9 +235,9 @@ final class MissingImagesReportTest extends TestCase
     {
         $this->storeValueTables = [];
         $report = $this->report();
-        $report->forStore(1, 1, true, null, 50);
-        $report->forStore(3, 1, true, null, 50);
-        $report->forStore(4, 2, true, null, 50);
+        $report->forStore(1, 1, ['image'], true, null, 50);
+        $report->forStore(3, 1, ['image'], true, null, 50);
+        $report->forStore(4, 2, ['image'], true, null, 50);
 
         $scans = $this->scanQueries();
         self::assertCount(2, $scans);
@@ -193,7 +252,7 @@ final class MissingImagesReportTest extends TestCase
     public static function valuesOfItsOwn(): array
     {
         return [
-            'a base image' => ['catalog_product_entity_varchar', 'image_s.store_id = 3'],
+            'an image role' => ['catalog_product_entity_varchar', 'image_s.store_id = 3'],
             'a hidden or shown gallery image' => ['catalog_product_entity_media_gallery_value', 'mgv_s.store_id = 3'],
             'a status or visibility' => ['catalog_product_entity_int', 'status_s.store_id = 3'],
         ];
@@ -205,8 +264,8 @@ final class MissingImagesReportTest extends TestCase
     {
         $this->storeValueTables = [$table];
         $report = $this->report();
-        $report->forStore(1, 1, true, null, 50);
-        $report->forStore(3, 1, true, null, 50);
+        $report->forStore(1, 1, ['image'], true, null, 50);
+        $report->forStore(3, 1, ['image'], true, null, 50);
 
         $scans = $this->scanQueries();
         self::assertCount(2, $scans);
@@ -221,8 +280,8 @@ final class MissingImagesReportTest extends TestCase
     {
         $this->storeValueTables = ['catalog_product_entity_int'];
         $report = $this->report();
-        $report->forStore(1, 1, false, null, 50);
-        $report->forStore(4, 2, false, null, 50);
+        $report->forStore(1, 1, ['image'], false, null, 50);
+        $report->forStore(4, 2, ['image'], false, null, 50);
 
         self::assertCount(1, $this->scanQueries());
     }
@@ -232,10 +291,10 @@ final class MissingImagesReportTest extends TestCase
     {
         $this->storeValueTables = [];
         $report = $this->report();
-        $report->forStore(1, 1, true, null, 50);
-        $report->forStore(1, 1, true, 'simple', 50);
-        $report->forStore(1, 1, true, 'simple', 10);
-        $report->forStore(1, 1, true, 'simple', 10);
+        $report->forStore(1, 1, ['image'], true, null, 50);
+        $report->forStore(1, 1, ['image'], true, 'simple', 50);
+        $report->forStore(1, 1, ['image'], true, 'simple', 10);
+        $report->forStore(1, 1, ['image'], true, 'simple', 10);
 
         self::assertCount(3, $this->scanQueries());
     }
@@ -248,7 +307,7 @@ final class MissingImagesReportTest extends TestCase
     {
         $this->linkField = 'row_id';
 
-        $this->report()->forStore(3, 2, true, null, 50);
+        $this->report()->forStore(3, 2, ['image'], true, null, 50);
 
         $sql = $this->scanQueries()[0];
         self::assertStringContainsString('WHERE (mgvte.row_id = cpe.row_id)', $sql);
@@ -316,10 +375,6 @@ final class MissingImagesReportTest extends TestCase
                 sprintf('IFNULL(%s, %s)', $expression, $value)
             )
         );
-        $adapter->method('fetchPairs')->willReturnCallback(function (Select $select): array {
-            $this->queries[] = (string)$select;
-            return $this->fetchPairs;
-        });
         $adapter->method('fetchOne')->willReturnCallback(function (Select $select): string|false {
             $sql = (string)$select;
             $this->queries[] = $sql;
@@ -338,21 +393,31 @@ final class MissingImagesReportTest extends TestCase
             static fn (string $sql, int $count): string => $sql . ' LIMIT ' . $count
         );
         $adapter->method('fetchAll')->willReturnCallback(function (Select $select): array {
-            $this->queries[] = (string)$select;
-            return $this->fetchAll;
+            $sql = (string)$select;
+            $this->queries[] = $sql;
+            return str_contains($sql, 'AS `reason`') ? $this->scanRows : $this->fetchAll;
         });
 
         $resource = $this->createStub(ResourceConnection::class);
         $resource->method('getConnection')->willReturn($adapter);
         $resource->method('getTableName')->willReturnArgument(0);
 
-        $ids = ['name' => 73, 'image' => 87, 'media_gallery' => 90, 'status' => 97, 'visibility' => 99];
+        $ids = [
+            'name' => 73,
+            'image' => 87,
+            'small_image' => 88,
+            'thumbnail' => 89,
+            'media_gallery' => 90,
+            'status' => 97,
+            'visibility' => 99,
+            'main_image' => 180,
+        ];
         $eavConfig = $this->createStub(EavConfig::class);
         $eavConfig->method('getAttribute')->willReturnCallback(function (string $entity, string $code) use ($ids) {
             $attribute = $this->createStub(AbstractAttribute::class);
             $attribute->method('getAttributeId')->willReturn($ids[$code]);
             $attribute->method('getBackendTable')->willReturn(
-                in_array($code, ['name', 'image'], true)
+                in_array($code, ['name', 'image', 'small_image', 'thumbnail', 'main_image'], true)
                     ? 'catalog_product_entity_varchar'
                     : 'catalog_product_entity_int'
             );
