@@ -8,6 +8,8 @@ namespace MagoAssistant\Mago\Service\Skills\Catalog\CategoryData;
 
 use Magento\Catalog\Api\Data\CategoryInterface;
 use Magento\Catalog\Model\Category;
+use Magento\Catalog\Model\Indexer\Category\Product\TableMaintainer;
+use Magento\Catalog\Model\Product\Visibility;
 use Magento\Framework\App\ResourceConnection;
 use Magento\Framework\EntityManager\MetadataPool;
 
@@ -19,10 +21,15 @@ use Magento\Framework\EntityManager\MetadataPool;
  */
 class CategoryTree
 {
+    private const PATH_SEPARATOR = ' > ';
+
     public function __construct(
         private readonly ResourceConnection $resource,
         private readonly MetadataPool $metadataPool,
-        private readonly ScopedAttributeJoin $attributeJoin
+        private readonly ScopedAttributeJoin $attributeJoin,
+        private readonly TableMaintainer $categoryIndexTables,
+        private readonly Visibility $visibility,
+        private readonly SalableProducts $salableProducts
     ) {
     }
 
@@ -72,5 +79,72 @@ class CategoryTree
         }
 
         return $categories;
+    }
+
+    /**
+     * Products the storefront lists in each category, from the store view's category product index:
+     * enabled, in the website, visible in the catalog, and for an anchor category its subcategories' too.
+     * The index keeps out-of-stock products, so those are left out here when the store hides them.
+     *
+     * @param int $storeId
+     * @param int $websiteId
+     * @param int[] $categoryIds
+     * @return array<int, int> Category id => product count
+     */
+    public function storefrontProductCounts(int $storeId, int $websiteId, array $categoryIds): array
+    {
+        $connection = $this->resource->getConnection();
+        $table = $this->categoryIndexTables->getMainTable($storeId);
+        if ($categoryIds === [] || !$connection->isTableExists($table)) {
+            return [];
+        }
+
+        $select = $connection->select()
+            ->from(
+                ['idx' => $table],
+                ['category_id', 'products' => new \Zend_Db_Expr('COUNT(DISTINCT idx.product_id)')]
+            )
+            ->where('idx.category_id IN (?)', $categoryIds)
+            ->where('idx.visibility IN (?)', $this->visibility->getVisibleInCatalogIds())
+            ->group('idx.category_id');
+        if ($this->salableProducts->hidesOutOfStock()) {
+            $select->join(
+                ['cpe' => $this->resource->getTableName('catalog_product_entity')],
+                'cpe.entity_id = idx.product_id',
+                []
+            );
+            $select->where($this->salableProducts->joinSalable($select, $websiteId));
+        }
+
+        return array_map('intval', $connection->fetchPairs($select));
+    }
+
+    /**
+     * Ids in a category path above the category itself, root first.
+     *
+     * @return list<int>
+     */
+    public static function ancestorIds(string $path, int $categoryId): array
+    {
+        $ids = array_map('intval', explode('/', $path));
+
+        return array_values(array_filter($ids, static fn (int $id): bool => $id !== $categoryId));
+    }
+
+    /**
+     * Names from below the store root down to the category, e.g. "Men > Shoes > Sale".
+     *
+     * @param array<int,CategoryNode> $categories
+     */
+    public static function breadcrumb(array $categories, string $path, int $categoryId, int $rootCategoryId): string
+    {
+        $names = [];
+        foreach ([...self::ancestorIds($path, $categoryId), $categoryId] as $id) {
+            if (isset($categories[$id]) && $id !== $rootCategoryId) {
+                $names[] = $categories[$id]['name'];
+            }
+        }
+
+        return implode(self::PATH_SEPARATOR, $names);
     }
 }

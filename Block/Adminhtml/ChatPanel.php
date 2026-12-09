@@ -66,6 +66,7 @@ class ChatPanel extends Template
         private readonly ExampleQuestions $exampleQuestions,
         private readonly VoicePanelConfig $voicePanelConfig,
         private readonly AdminPath $adminPath,
+        private readonly array $panelConfigProviders = [],
         array $data = []
     ) {
         parent::__construct($context, $data);
@@ -92,7 +93,29 @@ class ChatPanel extends Template
 
     public function getJsConfig(): string
     {
-        return (string)$this->json->serialize(array_merge([
+        // Core keys come first and win: a provider can add keys, never replace one of ours
+        return (string)$this->json->serialize($this->getCoreJsConfig() + $this->getProvidedJsConfig());
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function getProvidedJsConfig(): array
+    {
+        $provided = [];
+        foreach ($this->panelConfigProviders as $provider) {
+            $provided = array_merge($provided, $provider->getConfig());
+        }
+
+        return $provided;
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function getCoreJsConfig(): array
+    {
+        return array_merge([
             'streamUrl' => $this->getUrl('mago/chat/stream'),
             'historyUrl' => $this->getUrl('mago/chat/history'),
             'loadUrl' => $this->getUrl('mago/chat/load'),
@@ -117,7 +140,7 @@ class ChatPanel extends Template
             'formDenyRoutes' => $this->formPolicy->getDeniedRoutePatterns(),
             'formBlockedFields' => $this->blockedFormFields->getBlockedFieldPaths(),
             'i18n' => $this->getPanelTranslations(),
-        ], $this->voicePanelConfig->getJsConfig()));
+        ], $this->voicePanelConfig->getJsConfig());
     }
 
     /**
@@ -170,6 +193,8 @@ class ChatPanel extends Template
             'Delete conversation: %1',
             '%1 suggestions. Use up and down to choose, Enter to insert.',
             '1 suggestion. Press Enter to insert.',
+            '%1 skills. Use up and down to choose, Tab to insert.',
+            '1 skill. Press Tab to insert.',
             'Table',
             '%1 replied: %2',
             'Waiting for your confirmation.',
@@ -184,6 +209,15 @@ class ChatPanel extends Template
             'It said the order was shipped, but it was not',
             'It found the right orders straight away',
             'Send',
+            'Price',
+            'Stock',
+            'Weight',
+            'Description',
+            'Short description',
+            'Category',
+            'Website',
+            'required',
+            'Fill in what you know, the rest can wait.',
             'Wrong information',
             'Did not do what I asked',
             'Missing something',
@@ -310,6 +344,22 @@ class ChatPanel extends Template
             return '';
         }
         return $user->getFirstName() ?: $user->getUserName();
+    }
+
+    /**
+     * Whether to show the chat bar at the bottom of admin pages (Chat Settings > Display Mode)
+     */
+    public function isChatBarEnabled(): bool
+    {
+        return $this->configRepository->getDisplayMode() !== ConfigRepository::DISPLAY_MODE_BUTTON;
+    }
+
+    /**
+     * Whether to show the button in the admin header (Chat Settings > Display Mode)
+     */
+    public function isHeaderButtonEnabled(): bool
+    {
+        return $this->configRepository->getDisplayMode() !== ConfigRepository::DISPLAY_MODE_CHAT_BAR;
     }
 
     public function getAccentColor(): string
