@@ -10,6 +10,7 @@ use Magento\Catalog\Api\ProductAttributeRepositoryInterface;
 use Magento\Catalog\Model\ResourceModel\Attribute as AttributeResource;
 use Magento\Catalog\Model\ResourceModel\Eav\Attribute as AttributeModel;
 use Magento\Framework\Exception\LocalizedException;
+use MagoAssistant\Mago\Api\Skill\ActionInterface;
 use MagoAssistant\Mago\Api\Skill\ValidatingActionInterface;
 use MagoAssistant\Mago\Service\Privacy\PiiClass;
 
@@ -19,7 +20,7 @@ use MagoAssistant\Mago\Service\Privacy\PiiClass;
  * Its own action, apart from update_filter, so a model filling in every field it sees cannot rename a
  * filter as a side effect of moving it.
  */
-class RenameFilterAction implements ValidatingActionInterface
+class RenameFilterAction implements ActionInterface, ValidatingActionInterface
 {
     public function __construct(
         private readonly OptionSelection $optionSelection,
