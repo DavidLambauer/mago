@@ -47,6 +47,8 @@ trait RendersPanelTemplate
                     'accentColor' => '#E65000',
                     'textColor' => '#FFFFFF',
                     'canUse' => true,
+                    // The chat bar is pinned by the E2E specs; off here keeps the fixtures to the panel itself
+                    'chatBarEnabled' => false,
                     'jsConfig' => '{"streamUrl":"https://admin.test/mago/chat/stream","i18n":{}}',
                     'skills' => '[]',
                     'commands' => '[]',
@@ -94,6 +96,11 @@ trait RendersPanelTemplate
             public function canUseAssistant(): bool
             {
                 return $this->values['canUse'];
+            }
+
+            public function isChatBarEnabled(): bool
+            {
+                return $this->values['chatBarEnabled'];
             }
 
             /**
