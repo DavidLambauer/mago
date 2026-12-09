@@ -295,6 +295,11 @@ define([
     var loading = qs('#mago-loading');
     var sendBtn = qs('#mago-send');
     var slashMenu = qs('#mago-slash-menu');
+    // The slash menu serves the chat's own input and any field attached with attachSlashField() (the
+    // chat bar): the field it was opened from, and the container it renders in next to that field.
+    var slashField = input;
+    var slashHost = slashMenu;
+    var slashHosts = new Map();
 
     // Nothing to bind to without the conversation's own container.
     if (!chat) {
@@ -435,7 +440,11 @@ define([
         return item.full.indexOf(q) !== -1 || item.description.toLowerCase().indexOf(q) !== -1;
     }
 
-    function showSlashMenu(filter) {
+    function showSlashMenu(filter, field) {
+        field = field || input;
+        if (slashActive && field !== slashField) hideSlashMenu();
+        slashField = field;
+        slashHost = field === input ? slashMenu : slashHosts.get(field);
         var q = (filter || '').toLowerCase();
         filteredItems = slashItems.filter(function(item) { return matchesSlashItem(item, q); });
         if (!filteredItems.length) {
@@ -444,7 +453,7 @@ define([
         }
         slashIndex = hasHighlightOnOpen() ? 0 : NO_HIGHLIGHT;
         slashActive = true;
-        slashMenu.innerHTML = '';
+        slashHost.innerHTML = '';
         // S14 skill menu: one row per entry with its risk colour. Commands and skills
         // get a group heading inside the one menu when both kinds survive the filter.
         var hasCommands = filteredItems.some(function(i) { return i.type === 'command'; });
@@ -464,13 +473,13 @@ define([
             activeIndex: slashIndex,
             onSelect: function(entry, i) { selectSlashItem(filteredItems[i]); }
         });
-        slashMenu.appendChild(slashMenuNode);
-        slashMenu.classList.add('is-visible');
-        input.setAttribute('aria-controls', slashMenuNode.magoListId);
+        slashHost.appendChild(slashMenuNode);
+        slashHost.classList.add('is-visible');
+        slashField.setAttribute('aria-controls', slashMenuNode.magoListId);
         if (isHighlighted()) {
-            input.setAttribute('aria-activedescendant', slashMenuNode.magoItems[slashIndex].id);
+            slashField.setAttribute('aria-activedescendant', slashMenuNode.magoItems[slashIndex].id);
         } else {
-            input.removeAttribute('aria-activedescendant');
+            slashField.removeAttribute('aria-activedescendant');
         }
         if (filteredItems.length !== announcedSlashCount) {
             announcedSlashCount = filteredItems.length;
@@ -514,23 +523,24 @@ define([
         isOpenedFromSkillsHint = false;
         slashMenuNode = null;
         announcedSlashCount = null;
-        slashMenu.classList.remove('is-visible');
-        slashMenu.innerHTML = '';
-        input.removeAttribute('aria-controls');
-        input.removeAttribute('aria-activedescendant');
+        slashHost.classList.remove('is-visible');
+        slashHost.innerHTML = '';
+        slashField.removeAttribute('aria-controls');
+        slashField.removeAttribute('aria-activedescendant');
     }
 
     function selectSlashItem(item) {
+        var field = slashField;
         if (isInlineSlash()) {
             insertSkillAtSlash(item.skill);
         } else {
-            input.value = item.type === 'command'
+            field.value = item.type === 'command'
                 ? '/' + item.full + ' '
                 : 'Use the ' + item.skill.name + ' skill to ';
         }
-        autoGrow();
+        if (field === input) autoGrow();
         hideSlashMenu();
-        input.focus();
+        field.focus();
     }
 
     function isInlineSlash() {
@@ -549,14 +559,14 @@ define([
     // ("/cache", which the backend answers with its usage), so Enter should send, not complete.
     function isTypedCommand(item) {
         if (!item || item.type !== 'command') return false;
-        var typed = input.value.trim().toLowerCase();
+        var typed = slashField.value.trim().toLowerCase();
         return typed === '/' + item.full || typed === '/' + item.command;
     }
 
     function updateSlashHighlight() {
         if (!slashMenuNode) return;
         slashMenuNode.magoSetActive(slashIndex);
-        input.setAttribute('aria-activedescendant', slashMenuNode.magoItems[slashIndex].id);
+        slashField.setAttribute('aria-activedescendant', slashMenuNode.magoItems[slashIndex].id);
     }
 
     function autoGrow() {
@@ -593,7 +603,7 @@ define([
         updatePrivacyHint(v);
         if (isStartOfMessageSlash(v)) {
             inlineSlashStart = NO_INLINE_SLASH;
-            showSlashMenu(v.replace(/^\s+/, '').substring(1));
+            showSlashMenu(v.replace(/^\s+/, '').substring(1), input);
             return;
         }
         var caret = input.selectionStart;
@@ -606,7 +616,7 @@ define([
         var wordRest = SLASH_WORD_REST_PATTERN.exec(v.substring(caret))[0];
         inlineSlashStart = inlineSlash.index + inlineSlash[1].length;
         inlineSlashEnd = caret + wordRest.length;
-        showSlashMenu(inlineSlash[2] + wordRest);
+        showSlashMenu(inlineSlash[2] + wordRest, input);
     });
 
     // send() trims the message, so " /cache flush" still runs as a command.
@@ -630,38 +640,69 @@ define([
         });
     }
 
-    input.onkeydown = function(e) {
-        if (slashActive && e.keyCode === 13 && !isHighlighted()) hideSlashMenu(); // enter with no row picked sends, see hasHighlightOnOpen
-        if (slashActive) {
-            if (e.keyCode === 38) { // up
-                e.preventDefault();
-                slashIndex = Math.max(0, slashIndex - 1);
-                updateSlashHighlight();
-                return;
-            }
-            if (e.keyCode === 40) { // down
-                e.preventDefault();
-                slashIndex = Math.min(filteredItems.length - 1, slashIndex + 1);
-                updateSlashHighlight();
-                return;
-            }
-            if (e.keyCode === 13 && isTypedCommand(filteredItems[slashIndex])) { // enter on a complete command runs it
-                e.preventDefault();
-                hideSlashMenu();
-                send();
-                return;
-            }
-            if (e.keyCode === 13 || e.keyCode === 9) { // enter or tab
-                e.preventDefault();
-                selectSlashItem(filteredItems[isHighlighted() ? slashIndex : 0]);
-                return;
-            }
-            if (e.keyCode === 27) { // escape
-                e.preventDefault();
-                hideSlashMenu();
-                return;
-            }
+    /**
+     * Arrow keys, Enter, Tab and Escape while the slash menu is open, for whichever field it serves.
+     * Returns true when the key was the menu's; run() sends a complete command as typed.
+     */
+    function handleSlashKey(e, run) {
+        if (!slashActive) return false;
+        if (e.keyCode === 13 && !isHighlighted()) { // enter with no row picked sends, see hasHighlightOnOpen
+            hideSlashMenu();
+            return false;
         }
+        if (e.keyCode === 38) { // up
+            e.preventDefault();
+            slashIndex = Math.max(0, slashIndex - 1);
+            updateSlashHighlight();
+            return true;
+        }
+        if (e.keyCode === 40) { // down
+            e.preventDefault();
+            slashIndex = Math.min(filteredItems.length - 1, slashIndex + 1);
+            updateSlashHighlight();
+            return true;
+        }
+        if (e.keyCode === 13 && isTypedCommand(filteredItems[slashIndex])) { // enter on a complete command runs it
+            e.preventDefault();
+            hideSlashMenu();
+            run();
+            return true;
+        }
+        if (e.keyCode === 13 || e.keyCode === 9) { // enter or tab
+            e.preventDefault();
+            selectSlashItem(filteredItems[isHighlighted() ? slashIndex : 0]);
+            return true;
+        }
+        if (e.keyCode === 27) { // escape
+            e.preventDefault();
+            hideSlashMenu();
+            return true;
+        }
+        return false;
+    }
+
+    /**
+     * Gives another text field (the chat bar) the chat's slash menu, rendered in host; run() sends
+     * that field's complete command. Only a "/" at the start opens it there, never mid-sentence.
+     */
+    function attachSlashField(field, host, run) {
+        slashHosts.set(field, host);
+        listen(field, 'input', function () {
+            var v = field.value;
+            if (isStartOfMessageSlash(v)) {
+                inlineSlashStart = NO_INLINE_SLASH;
+                showSlashMenu(v.replace(/^\s+/, '').substring(1), field);
+            } else if (slashField === field) {
+                hideSlashMenu();
+            }
+        });
+        listen(field, 'keydown', function (e) {
+            if (slashField === field) handleSlashKey(e, run);
+        });
+    }
+
+    input.onkeydown = function(e) {
+        if (slashField === input && handleSlashKey(e, send)) return;
         if (e.keyCode === 13 && !e.shiftKey) { e.preventDefault(); send(); }
     };
     sendBtn.onclick = send;
@@ -721,7 +762,11 @@ define([
                 removeCard();
                 proceed();
             },
-            onLater: removeCard
+            onLater: function () {
+                removeCard();
+                // The card had the focus; without this it is lost and Escape no longer closes the panel
+                input.focus();
+            }
         });
         card.classList.add('mago-voice-consent');
         holder.querySelector('.mago-message-content').appendChild(card);
@@ -2238,6 +2283,35 @@ define([
         },
         focusInput: function () { input.focus(); },
         hideSlashMenu: hideSlashMenu,
+        attachSlashField: attachSlashField,
+        announce: announce,
+        addAssistantMessage: function (message) { addTextMsg('assistant', message); },
+        hasVoiceConsent: hasVoiceConsent,
+        requireVoiceConsent: requireVoiceConsent,
+        /**
+         * Sends text typed somewhere else (the chat bar) as if typed in the input. A draft in the
+         * input is never overwritten: it comes back after sending. While a reply is still coming in,
+         * the text waits in the input when that is empty ('waiting'), or is not taken when the input
+         * holds a draft ('kept'), so the caller leaves it where it was. Otherwise 'sent'.
+         */
+        submitText: function (message) {
+            var draft = input.value;
+            if (busy) {
+                if (draft.trim()) return 'kept';
+                input.value = message;
+                input.dispatchEvent(new Event('input'));
+                return 'waiting';
+            }
+            input.value = message;
+            send();
+            if (!draft) return 'sent';
+            // Put back without an input event, which would reopen the slash menu for a draft starting with "/"
+            input.value = draft;
+            autoGrow();
+            sendBtn.classList.toggle('is-idle', !draft.trim());
+            updatePrivacyHint(draft);
+            return 'sent';
+        },
         // Events: 'title' {title}, 'stream-end' {conversationId}, 'confirmation-pending'
         // {messageId, conversationId}, 'confirmation-resolved' {messageId, outcome} and 'state' (the
         // shell's cue to store what it keeps across page loads). on() returns the unsubscribe function.
