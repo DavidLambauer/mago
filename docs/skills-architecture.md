@@ -257,6 +257,20 @@ tool from another module implements this interface instead. The display name rea
 through the skills list (`MAGO_CONFIG.skills[].title`). To add an answer widget alongside a tool,
 see [widgets.md](widgets.md).
 
+#### `CallPreviewToolInterface`
+
+A write is confirmed on a card that lists what the model sent. A tool that turns that input into
+calls of its own (it adds fixed values, defaults, or wraps the fields) says so by implementing
+`MagoAssistant\Mago\Api\Tool\CallPreviewToolInterface`:
+
+- `getCallPreview(array $input): array` returns the calls the input leads to, in order, without
+  making any: per call `method` and `path`, and where they apply `body`, `store` and `when`.
+
+`ChatService` puts them on the confirm event as `calls`, built from the input with its real values,
+and on the stored tool call, built from the input with its privacy tokens. The panel lists them
+below the input; they never reach the model. On confirmation the preview is made again and has to
+equal the stored one, or the write is refused. Tools from a manifest implement it.
+
 #### `AdminDescribedToolInterface`
 
 The Skills & Permissions page describes each tool to the administrator. `getDescription()` is
@@ -662,9 +676,11 @@ Magento_Backend::admin
 
 A tool declaring `Acl::MAGO_PER_USER` runs only for an admin with an explicit row for it under Stores > Mago Assistant > Skills & Permissions, whatever the role holds. Without one it stays in the model's tool list, with its read actions only when it has any (a write-only tool keeps its actions), so the model relays the refusal instead of answering with another tool; it is left out of the slash legend and the command menu. An explicit Disabled row hides it from the model as well. Declare `MAGO_PER_USER` for the whole tool, not for single actions: the legend, the menu and the advertised actions read the tool-level answer.
 
+A tool implementing `OptInToolInterface` is off until granted in the same way, with two differences. It keeps its Magento resource: the row comes on top of the ACL instead of replacing it. And without a row it is left out of the model's tool list altogether, so nothing about it reaches the AI provider. It is for a tool Mago did not write, which a manifest tool always is (see [manifest-tools.md](manifest-tools.md), section 4); the tool's page on the Skills screen names the module it comes from, and the first grant is stored only with that notice confirmed.
+
 ### Per-User Skill Permissions
 
-On top of role ACL, the **Skills** admin screen (Stores > Mago Assistant > Skills & Permissions) stores a per-admin-user permission per skill in the `mago_skill_permission` table: `disabled`, `read`, or `write`. `PermissionChecker` resolves these; when a user has no row for a skill, the role ACL above is the fallback. Unknown values in a row are treated as `disabled` (fail closed).
+On top of role ACL, the **Skills** admin screen (Stores > Mago Assistant > Skills & Permissions) stores a per-admin-user permission per skill in the `mago_skill_permission` table: `disabled`, `read`, or `write`. `PermissionChecker` resolves these; when a user has no row for a skill, the role ACL above is the fallback, except for a per-user tool and a tool that is off until granted: those need a row of their own. Unknown values in a row are treated as `disabled` (fail closed).
 
 Enforcement happens at three points, all keyed on the acting admin user id, which the chat controllers pass through `ChatService` into `ToolRegistry`:
 
@@ -688,7 +704,18 @@ Unlike the admin panel, the REST endpoints return message content with the priva
 
 Third-party modules (hosting providers, PSPs, marketplace integrations) can register their own tools.
 
-The quickest route is `bin/magento mago:tool:create` to scaffold the module and `bin/magento mago:tool:verify` to check
+A module that already has a REST API needs no PHP for that: it declares its tools in `etc/mago_tools.xml`, and Mago
+builds a `ManifestTool` per declaration that calls the module's `webapi.xml` routes through the internal API client.
+The parts a review of what the model can reach has to read are classes of their own in `Service/Manifest`:
+`LoadGuard` (what no manifest may declare), `ParamResolver` (what the model sent, held against the declared type,
+enum and items), `RouteGuard` (a value may not move a call to another route), `StepRequest` (the body and store view of a call) and `CallPreview` (the calls
+shown on the confirmation card, built from the same `ParamResolver` and `StepRequest` as the calls themselves).
+The module keeps no dependency on Mago, so it installs on stores without it; see [manifest-tools.md](manifest-tools.md).
+A manifest tool implements `OptInToolInterface`: it is off until an admin is given it under Skills & Permissions (see Permissions below).
+`ToolRegistry` takes these from `ToolProviderInterface` implementations after the tools `di.xml` lists, and a provided
+tool whose name a listed tool already has is left out.
+
+For a tool that needs PHP, the quickest route is `bin/magento mago:tool:create` to scaffold the module and `bin/magento mago:tool:verify` to check
 it; [building-a-tool.md](building-a-tool.md) is the step-by-step guide. The steps below show what the scaffold contains.
 
 ### Step 1: Implement `ToolInterface`

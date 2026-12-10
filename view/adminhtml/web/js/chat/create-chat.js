@@ -833,6 +833,11 @@ define([
                             return vaultTokens.replaceTokens(line, tokens);
                         });
                     }
+                    // The same goes for the calls a tool previewed: stored with their tokens,
+                    // shown with the values that are sent.
+                    if (t.calls && t.calls.length) {
+                        t.calls = previewedCallsWithValues(t.calls, tokens);
+                    }
                     return t;
                 });
                 if (m.role === 'assistant' && tools.length) {
@@ -1470,6 +1475,34 @@ define([
         }));
     }
 
+    // A value in a route is sent percent-encoded, as PHP's rawurlencode writes it; everywhere else
+    // in a previewed call it is sent as it is. Every string of the call is text on the card.
+    function previewedCallsWithValues(calls, tokens) {
+        var encoded = {};
+        Object.keys(tokens || {}).forEach(function(token) {
+            encoded[token] = encodeURIComponent(String(tokens[token])).replace(/[!'()*]/g, function(c) {
+                return '%' + c.charCodeAt(0).toString(16).toUpperCase();
+            });
+        });
+        function withValues(value, map) {
+            if (typeof value === 'string') return vaultTokens.replaceTokens(value, map);
+            if (Array.isArray(value)) return value.map(function(item) { return withValues(item, map); });
+            if (value !== null && typeof value === 'object') {
+                var out = {};
+                Object.keys(value).forEach(function(key) { out[key] = withValues(value[key], map); });
+                return out;
+            }
+            return value;
+        }
+        return calls.map(function(call) {
+            var shown = withValues(call, tokens);
+            if (call && typeof call.path === 'string') {
+                shown.path = vaultTokens.replaceTokens(call.path, encoded);
+            }
+            return shown;
+        });
+    }
+
     // Stored tool calls come back as a JSON string from the database and as an array from the
     // stream, and a half-written row can hold neither.
     function parseToolCalls(m) {
@@ -1883,6 +1916,22 @@ define([
             messageId: ids.messageId || null,
             conversationId: ids.conversationId || conversationId
         });
+        // What the model asked for, and below it, for a tool that names the calls it will make,
+        // what is sent: the route and the body, with what the tool adds itself. Both, because a
+        // value the model chose may only steer a lookup (which record is written) and be in no body.
+        function cardParams(tool) {
+            var asked = UI.paramsFromInput(tool.input);
+            if (!tool.calls || !tool.calls.length) {
+                return asked;
+            }
+            return [{section: t('Asked for')}].concat(asked, UI.paramsFromCalls(tool.calls, {
+                sends: t('Sent'),
+                wrapped: t('fields of'),
+                store: t('store view'),
+                onlyIf: t('only if')
+            }));
+        }
+
         tools = tools || [];
         var first = tools[0] || null;
         var title = first ? skillTitle(first.name) : 'Confirm action';
@@ -1914,7 +1963,7 @@ define([
                             + cautioned.map(function(c) { return toolLabel(c) + ': ' + (c.impacts || []).slice(0, 2).join(' '); }).join(' ')
                     }) : null,
                 items: tools.map(function(t, i) {
-                    return {id: t.id || String(i), label: toolLabel(t), meta: summarizeInput(t.input), params: UI.paramsFromInput(t.input), needsAck: !!(t.irreversible || t.caution)};
+                    return {id: t.id || String(i), label: toolLabel(t), meta: summarizeInput(t.input), params: cardParams(t), needsAck: !!(t.irreversible || t.caution)};
                 }),
                 ackLabel: irreversible.length ? t('I understand what these change, and that some cannot be undone') : t('I understand what these change'),
                 confirmLabel: function(n) { return 'Run ' + n; },
@@ -1930,7 +1979,7 @@ define([
                 title: title,
                 tool: first.name,
                 text: text,
-                params: UI.paramsFromInput(first.input),
+                params: cardParams(first),
                 impacts: first.impacts || [],
                 ackLabel: first.irreversible ? 'I understand this cannot be undone' : t('I understand what this changes'),
                 confirmLabel: 'Allow',
@@ -1945,7 +1994,7 @@ define([
                 title: title,
                 tool: first ? first.name : null,
                 text: formWriteMessage || text,
-                params: formWriteMessage || !first ? [] : UI.paramsFromInput(first.input),
+                params: formWriteMessage || !first ? [] : cardParams(first),
                 classes: hooks,
                 onAllow: function() { decide(true); },
                 onLater: function() { decide(false); }
@@ -1955,6 +2004,14 @@ define([
         // A write carrying a value that was masked for privacy (#114) is allowed, but only with that value in plain sight.
         if (tools.some(function(t) { return t.sensitive; })) {
             actions.parentNode.insertBefore(UI.callout({tone: 'warn', text: t('This writes values that were masked for privacy: personal or customer data, such as a name, an email address or an order number. Check them before you allow it.')}), actions);
+        }
+        // A write that comes from another module's manifest names that module: Mago shows the call, the
+        // module decided what it does.
+        var origins = tools.map(function(tool) { return tool.origin; }).filter(function(origin, index, all) {
+            return origin && all.indexOf(origin) === index;
+        });
+        if (origins.length) {
+            actions.parentNode.insertBefore(UI.callout({tone: 'info', text: t('From the module %1, not verified by Mago.', origins.join(', '))}), actions);
         }
         msgEl.appendChild(card);
         msgs.scrollTop = msgs.scrollHeight;
