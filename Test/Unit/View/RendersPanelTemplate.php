@@ -49,6 +49,7 @@ trait RendersPanelTemplate
                     'canUse' => true,
                     // The chat bar is pinned by the E2E specs; off here keeps the fixtures to the panel itself
                     'chatBarEnabled' => false,
+                    'imageUploadsEnabled' => false,
                     'jsConfig' => '{"streamUrl":"https://admin.test/mago/chat/stream","i18n":{}}',
                     'skills' => '[]',
                     'commands' => '[]',
@@ -115,6 +116,11 @@ trait RendersPanelTemplate
             public function isChatBarEnabled(): bool
             {
                 return $this->values['chatBarEnabled'];
+            }
+
+            public function isImageUploadsEnabled(): bool
+            {
+                return $this->values['imageUploadsEnabled'];
             }
 
             /**
