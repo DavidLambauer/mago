@@ -790,9 +790,11 @@ class ChatService implements ChatServiceInterface
         $reason = null;
         $unverified = 'The proposed changes could not be verified. Nothing was saved. Ask Mago to check again.';
         foreach ($selected as $index => $call) {
+            // Only writes were on the card. A read the model bundled with them, or a call to a tool
+            // that is unknown or denied, is answered by executeTool() and cannot block the writes.
             $tool = $this->toolRegistry->getTool($call['name'], $adminUserId);
-            if ($tool === null || $this->getDenialReason($tool, $call['input'] ?? [], $adminUserId) !== null) {
-                throw new ConfirmationChanged($unverified);
+            if ($tool === null || !$this->requiresConfirmation($call, $adminUserId)) {
+                continue;
             }
             $input = $this->inputForAction($tool, $call['input'] ?? []);
             // Compare outgoing requests in their stored, tokenised form.

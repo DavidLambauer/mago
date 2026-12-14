@@ -530,6 +530,23 @@ final class ChatServiceTest extends TestCase
     }
 
     #[Test]
+    public function anUnknownOrDeniedCallBundledWithTheWriteIsAnsweredWithoutBlockingIt(): void
+    {
+        $this->grants = ['cms_data' => 'write'];
+        $this->chatService = $this->buildChatService();
+
+        $results = $this->chatService->executeConfirmedTools([
+            ['id' => 'call_1', 'name' => 'cms_data', 'input' => ['action' => 'update_page']],
+            ['id' => 'call_2', 'name' => 'no_such_tool', 'input' => ['action' => 'list']],
+            ['id' => 'call_3', 'name' => 'customer_data', 'input' => ['action' => 'list']],
+        ], self::ADMIN_ID);
+
+        self::assertSame('update_page', $results['call_1']['executed']);
+        self::assertStringContainsString('no_such_tool', (string)($results['call_2']['error'] ?? ''));
+        self::assertStringContainsString('customer_data', (string)($results['call_3']['error'] ?? ''));
+    }
+
+    #[Test]
     public function aConfirmedCallRunsWithOnlyTheArgumentsItsActionDeclares(): void
     {
         $createRule = new FakeAction('create_rule', false, ['name' => ['type' => 'string']]);
