@@ -307,6 +307,7 @@ define([
         return null;
     }
 
+    var isAtEnd = true;
     keepLatestInView();
 
     // Whatever lands at the end of the conversation (the thinking indicator, tool tags, the
@@ -315,10 +316,13 @@ define([
     // such as "Show 15 more" or a trace line, is not followed, or what they opened would slide
     // out of view. A sent question and a streaming answer still scroll on their own.
     function keepLatestInView() {
-        var isAtEnd = true;
         var isOpenedByAdmin = false;
         function followEnd() {
-            if (isAtEnd && !isOpenedByAdmin) msgs.scrollTop = msgs.scrollHeight;
+            if (!isAtEnd || isOpenedByAdmin) return;
+            // Enter focuses the first missing field before the observer sees the validation changes.
+            var focused = document.activeElement;
+            if (msgs.contains(focused) && focused.matches('.mago-form-input[aria-invalid="true"]')) return;
+            msgs.scrollTop = msgs.scrollHeight;
         }
         function readIsAtEnd() {
             isAtEnd = msgs.scrollHeight - msgs.scrollTop - msgs.clientHeight <= END_OF_CONVERSATION_MARGIN;
@@ -1039,6 +1043,8 @@ define([
         chat.classList.remove('is-empty');
         msgs.insertBefore(div, loading);
         msgs.scrollTop = msgs.scrollHeight;
+        // A fast reply can finish before the scroll event catches up with the new message.
+        isAtEnd = true;
         return div;
     }
 
