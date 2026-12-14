@@ -1066,6 +1066,7 @@ class ChatService implements ChatServiceInterface
 
         // The tool's own declaration of how the invoked action's output crosses to the LLM (#97).
         $classes = $tool->getFieldClassification((string)($input['action'] ?? ''));
+        $argumentTokens = [];
 
         try {
             $this->debugLogger->addLog('Tool Execute', [
@@ -1098,7 +1099,7 @@ class ChatService implements ChatServiceInterface
             // earlier turns and across the confirm round-trip. A token the vault cannot resolve
             // (forged, or minted in another conversation) must never reach a write: it would persist
             // "[order_1]" verbatim into real data. Refuse instead.
-            $input = $this->privacyService->rehydrateArguments($input);
+            $input = $this->privacyService->rehydrateArguments($input, $argumentTokens);
             if (!$tool->isReadOnlyAction($input) && $this->privacyService->containsToken($input)) {
                 return ['error' => 'This action refers to a value that is masked for privacy. Ask the '
                     . 'administrator to enter it directly on the form or in the request.'];
@@ -1106,12 +1107,16 @@ class ChatService implements ChatServiceInterface
             if ($adminUserId !== null) {
                 $input['_admin_user_id'] = $adminUserId;
             }
-            return $this->presentToolResult($tool, $input, $tool->execute($input), $classes, $toolCall['name']);
+            return $this->presentToolResult($tool, $input, $tool->execute($input), $classes, $argumentTokens);
         } catch (\Throwable $e) {
             $error = $this->errorReporter->reportToolFailure('Tool Error ' . $toolCall['name'], $e);
             // The exception message can embed a rehydrated argument, so it goes through the filter
             // (its "error" envelope is re-scrubbed) rather than straight to the LLM.
-            return $this->privacyService->filterToolResult($classes, ['error' => $error]);
+            return $this->privacyService->filterToolResult(
+                $classes,
+                ['error' => $error],
+                $argumentTokens + $this->errorReporter->takeReferenceMessages()
+            );
         }
     }
 
@@ -1122,6 +1127,7 @@ class ChatService implements ChatServiceInterface
      *
      * @param array<string,array{0:string,1?:string}> $classes
      * @param array<string, mixed> $result
+     * @param array<array-key,string> $argumentTokens
      * @return array<string, mixed>
      */
     private function presentToolResult(
@@ -1129,8 +1135,9 @@ class ChatService implements ChatServiceInterface
         array $input,
         array $result,
         array $classes,
-        string $toolName
+        array $argumentTokens
     ): array {
+        $toolName = $tool->getName();
         $linksBefore = count($this->pendingEntityLinks);
         $presented = [];
         $this->privacyService->holdNewTokens();
@@ -1140,7 +1147,11 @@ class ChatService implements ChatServiceInterface
             // entity id against the open form and stages the real values, so a token there makes
             // every form write fail the identity check.
             $directive = $this->clientDirectiveOf($result);
-            $result = $this->privacyService->filterToolResult($classes, $this->withoutClientDirective($result));
+            $result = $this->privacyService->filterToolResult(
+                $classes,
+                $this->withoutClientDirective($result),
+                $argumentTokens + $this->errorReporter->takeReferenceMessages()
+            );
             // An entity a write just created or changed carries an edit link; hold it for the answer
             // that follows and take it out of what the model sees, so the panel shows the link
             // deterministically instead of relying on the model to copy the token into its prose.
