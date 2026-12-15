@@ -138,7 +138,7 @@ class CategoryTree
 
     /**
      * @param array<int,int> $roots Store id => root category id
-     * @return list<array{entity_id:int,path:string,store_id:?int,value:?string}>
+     * @return array<int,array{entity_id:int,path:string,store_id:?int,value:int|string|null}>
      */
     private function labelRows(array $roots, string $code): array
     {
