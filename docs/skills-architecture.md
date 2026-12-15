@@ -214,6 +214,20 @@ list) and report success. The REST route takes the same list as `toolCallIds`; c
 a valid selection are answered with a skipped tool result and never run. A single-action card
 keeps sending no selection, so reads the model bundled with the write keep running alongside it.
 
+Under **Stores → Configuration → Mago Assistant → General → Tools**, merchants can limit coupon
+codes and product link changes independently per confirmation (#438). A zero limit disables that
+operation. The per-call caps still apply even when a merchant raises a confirmation limit.
+
+Mago checks the entire proposal before offering a card. Each covered call carries a `bulk` object
+in the panel's `confirm` event and in REST's `tool_calls_display`. It includes the operation `type`
+(`coupon_codes` or `product_links`), the call's `count`, and the `total` and `limit` for that type.
+Each generated code counts once. Each link save or delete counts once, including reverse links
+and position changes. Unchanged links contribute zero.
+
+On approval Mago counts only selected calls, using current limits and the live link plans.
+If a count cannot be verified or exceeds its limit, no selected write runs. The admin receives
+an explanation and can narrow the request. Mago never splits the batch automatically.
+
 After claiming the card, Mago checks the whole selection before starting any write (#436). This
 includes the outgoing requests shown by tools with a call preview. For `product_links`, the same
 plan supplies the caution lines and a server-side fingerprint of the operation, source and target
@@ -1025,6 +1039,8 @@ The existing `ToolInterface` methods map 1:1 to MCP tool definitions, making thi
 | Path | Description | Default |
 |------|-------------|---------|
 | `mago/tools/max_response_tokens` | Estimated token cap per tool result before truncation | `4000` |
+| `mago/tools/coupon_codes_per_confirmation` | Maximum coupon codes per confirmation across all rules | `100` |
+| `mago/tools/product_links_per_confirmation` | Maximum product link changes per confirmation across all link types | `200` |
 
 #### Debug & Logging
 | Path | Description | Default |

@@ -30,6 +30,7 @@ use MagoAssistant\Mago\Service\Privacy\PrivacyFilter;
 use MagoAssistant\Mago\Service\Privacy\PrivacyService;
 use MagoAssistant\Mago\Service\Skills\PermissionChecker;
 use MagoAssistant\Mago\Service\Store\StoreScopeContext;
+use MagoAssistant\Mago\Service\Tool\ConfirmationLimits;
 use MagoAssistant\Mago\Service\Tool\ToolCallGate;
 use MagoAssistant\Mago\Service\Tool\ToolRegistry;
 use MagoAssistant\Mago\Service\Usage\UsageLogger;
@@ -44,6 +45,7 @@ use MagoAssistant\Mago\Test\Unit\Fakes\FakeCallPreviewTool;
 use MagoAssistant\Mago\Test\Unit\Fakes\FakeIrreversibleAction;
 use MagoAssistant\Mago\Test\Unit\Fakes\FakeLogger;
 use MagoAssistant\Mago\Test\Unit\Fakes\FakePromptContributor;
+use MagoAssistant\Mago\Test\Unit\Fakes\FakeScopeConfig;
 use MagoAssistant\Mago\Test\Unit\Fakes\FakeSkill;
 use MagoAssistant\Mago\Api\Tool\ToolInterface;
 use MagoAssistant\Mago\Test\Unit\Fakes\FakePresentableTool;
@@ -170,7 +172,8 @@ final class ChatServiceTest extends TestCase
             $privacy ?? $this->privacyService(),
             new ToolCallGate($toolRegistry, new ToolAccess($authorization, $checker)),
             new ErrorLogger($this->errorLog, $json),
-            $promptContributor ?? new CompositePromptContributor()
+            $promptContributor ?? new CompositePromptContributor(),
+            new ConfirmationLimits(new FakeScopeConfig())
         );
     }
 
@@ -1183,7 +1186,8 @@ final class ChatServiceTest extends TestCase
             $this->privacyService(),
             new ToolCallGate($toolRegistry, new ToolAccess(new FakeAuthorization(), new FakePermissionChecker())),
             new ErrorLogger(new FakeLogger(), new Json()),
-            new CompositePromptContributor()
+            new CompositePromptContributor(),
+            new ConfirmationLimits(new FakeScopeConfig())
         );
     }
 
@@ -1520,7 +1524,8 @@ final class ChatServiceTest extends TestCase
             $privacy ?? $this->privacyService(),
             new ToolCallGate($toolRegistry, new ToolAccess(new FakeAuthorization(), new FakePermissionChecker())),
             new ErrorLogger(new FakeLogger(), new Json()),
-            new CompositePromptContributor()
+            new CompositePromptContributor(),
+            new ConfirmationLimits(new FakeScopeConfig())
         );
     }
 

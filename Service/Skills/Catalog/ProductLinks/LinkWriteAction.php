@@ -56,7 +56,8 @@ abstract class LinkWriteAction implements CautionedActionInterface, ValidatingAc
         return PlannedWrite::ready(
             $changes->fingerprint($this->getName()),
             $this->lines($plan),
-            fn (): array => $this->apply($changes)
+            fn (): array => $this->apply($changes),
+            $changes->changeCount()
         );
     }
 

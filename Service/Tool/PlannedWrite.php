@@ -9,8 +9,8 @@ namespace MagoAssistant\Mago\Service\Tool;
 use Closure;
 
 /**
- * One snapshot supplies the card, the comparison and the write. Only the fingerprint is
- * persisted alongside the card. The executable plan never crosses a request boundary.
+ * One snapshot supplies the card, the count, the comparison and the write. The fingerprint
+ * and display details can be persisted. The executable plan never crosses a request boundary.
  */
 final readonly class PlannedWrite
 {
@@ -22,7 +22,8 @@ final readonly class PlannedWrite
         public ?string $fingerprint,
         public array $impacts,
         private Closure $apply,
-        public ?string $refusal
+        public ?string $refusal,
+        public ?int $changeCount
     ) {
     }
 
@@ -30,14 +31,14 @@ final readonly class PlannedWrite
      * @param list<string> $impacts
      * @param Closure(): array<string, mixed> $apply
      */
-    public static function ready(string $fingerprint, array $impacts, Closure $apply): self
+    public static function ready(string $fingerprint, array $impacts, Closure $apply, ?int $changeCount = null): self
     {
-        return new self($fingerprint, $impacts, $apply, null);
+        return new self($fingerprint, $impacts, $apply, null, $changeCount);
     }
 
     public static function refused(string $reason): self
     {
-        return new self(null, [], static fn (): array => ['error' => $reason], $reason);
+        return new self(null, [], static fn (): array => ['error' => $reason], $reason, null);
     }
 
     /**

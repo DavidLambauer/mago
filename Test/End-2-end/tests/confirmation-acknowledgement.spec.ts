@@ -26,6 +26,7 @@ test.describe('Confirmation acknowledgement', () => {
       id, name: 'product_links', description: 'Remove related products', caution: true,
       input: {action: 'remove_links', skus: ['A'], link_type: 'related'},
       impacts: ['Removes 2 related links.', 'A removes ' + links],
+      bulk: {type: 'product_links', count: 2, total: 2, limit: 50},
     });
     const proposal = (messageId: number, links: string) => [
       {event: 'confirm', data: {message_id: messageId, tools: [preview('call_' + messageId, links)]}},
@@ -42,6 +43,7 @@ test.describe('Confirmation acknowledgement', () => {
     await chatPanel.confirmButton(page).click();
 
     await expect(chatPanel.lastAssistantMessage(page)).toContainText('A removes B, D');
+    await expect(chatPanel.lastAssistantMessage(page)).toContainText('2 planned · Limit 50');
     await expect(page.locator('#mago-messages .mago-line.is-skipped')).toHaveCount(1);
     await expect(chatPanel.confirmButton(page)).toBeDisabled();
     await chatPanel.acknowledgement(page).click();

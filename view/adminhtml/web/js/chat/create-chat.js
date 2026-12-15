@@ -1510,7 +1510,7 @@ define([
     // stored outcome there is nothing to tell these apart, so the row stays as it was asked.
     // A superseded proposal never ran and was not declined; its line says what happened to it.
     function supersededTitle(title) {
-        return title + ' — ' + t('not run, proposal replaced');
+        return title + ' — ' + t('not run, proposal closed');
     }
 
     function restoreWriteResult(msgEl, tools) {
@@ -2016,6 +2016,40 @@ define([
         openConfirmCards.splice(0).forEach(function(retire) { retire(); });
     }
 
+    // Keep the full proposal visible while each tick changes the amount the admin would approve.
+    // Only the server knows which links actually need a save or a delete.
+    function confirmationLimits(tools) {
+        var labels = {coupon_codes: t('Coupon codes'), product_links: t('Product link changes')};
+        var rows = [];
+        var counters = {};
+        Object.keys(labels).forEach(function(type) {
+            var call = tools.find(function(tool) { return tool.bulk && tool.bulk.type === type; });
+            if (!call) return;
+            var bulk = call.bulk;
+            var selected = tools.length > 1 ? UI.el('span', 'mago-limit-selected') : null;
+            if (selected) counters[type] = selected;
+            rows.push(UI.el('div', 'mago-confirm-limit', [
+                UI.el('strong', '', labels[type]),
+                selected,
+                UI.el('span', 'mago-limit-planned', t('%1 planned · Limit %2', bulk.total, bulk.limit))
+            ]));
+        });
+        if (!rows.length) return {};
+        var summary = UI.el('div', 'mago-confirm-limits mago-num', rows);
+        summary.setAttribute('aria-live', 'polite');
+        return {
+            summary: summary,
+            onSelectionChange: function(items) {
+                Object.keys(counters).forEach(function(type) {
+                    var count = items.reduce(function(sum, item) {
+                        return sum + (item.bulk && item.bulk.type === type ? item.bulk.count : 0);
+                    }, 0);
+                    counters[type].textContent = t('%1 selected', count);
+                });
+            }
+        };
+    }
+
     // ids = {messageId, conversationId}: the confirm endpoints key on the message that asked.
     function showConfirmButtons(msgEl, ids, tools) {
         ids = ids || {};
@@ -2065,6 +2099,7 @@ define([
         var hooks = {actions: 'mago-confirm-actions', allow: 'mago-btn--confirm', confirm: 'mago-btn--confirm', later: 'mago-btn--reject', cancel: 'mago-btn--reject'};
         var irreversible = tools.filter(function(t) { return t.irreversible; });
         var cautioned = tools.filter(function(t) { return t.caution; });
+        var limits = confirmationLimits(tools);
         var card;
 
         if (tools.length > 1) {
@@ -2081,8 +2116,13 @@ define([
                             + cautioned.map(function(c) { return toolLabel(c) + ': ' + (c.impacts || []).slice(0, 2).join(' '); }).join(' ')
                     }) : null,
                 items: tools.map(function(t, i) {
-                    return {id: t.id || String(i), label: toolLabel(t), meta: summarizeInput(t.input), params: cardParams(t), needsAck: !!(t.irreversible || t.caution)};
+                    return {
+                        id: t.id || String(i), label: toolLabel(t), meta: summarizeInput(t.input),
+                        params: cardParams(t), needsAck: !!(t.irreversible || t.caution), bulk: t.bulk
+                    };
                 }),
+                summary: limits.summary,
+                onSelectionChange: limits.onSelectionChange,
                 ackLabel: irreversible.length ? t('I understand what these change, and that some cannot be undone') : t('I understand what these change'),
                 confirmLabel: function(n) { return 'Run ' + n; },
                 classes: hooks,
@@ -2099,6 +2139,7 @@ define([
                 text: text,
                 params: cardParams(first),
                 impacts: first.impacts || [],
+                summary: limits.summary,
                 ackLabel: first.irreversible ? 'I understand this cannot be undone' : t('I understand what this changes'),
                 confirmLabel: 'Allow',
                 classes: hooks,
