@@ -131,12 +131,9 @@ class ErrorReporter
     }
 
     /**
-     * The error a failed tool call answers with. It reaches the model, the stored tool trace and a
-     * WebApi caller's tool_results: Magento's own LocalizedException ("URL key already exists")
-     * tells the model what to fix, while a database or HTTP client exception carries the query or
-     * the endpoint and is replaced by a reference. Core repositories wrap such an exception's text
-     * in a LocalizedException ("Could not save the page: %1"), so one caused by anything else is
-     * treated as that cause.
+     * A diagnostic for a skill handling its own exception. A repository can wrap a database
+     * or client failure in a LocalizedException, so check the whole chain. ToolFailureFormatter
+     * replaces the diagnostic before the failure reaches the provider or conversation history.
      */
     public function reportToolFailure(string $context, \Throwable $exception): string
     {
@@ -152,13 +149,26 @@ class ErrorReporter
      */
     public function log(string $context, \Throwable $exception): string
     {
-        $reference = bin2hex(random_bytes(4));
-        $entry = sprintf('[%s] %s', $reference, $this->describe($exception));
+        $entry = $this->describe($exception);
         // The cause an HTTP client or driver wraps is where the actual failure is named
         for ($previous = $exception->getPrevious(); $previous !== null; $previous = $previous->getPrevious()) {
             $entry .= ' | caused by ' . $this->describe($previous);
         }
-        $this->errorLogger->addLog($context, $entry);
+        return $this->write($context, $entry);
+    }
+
+    /**
+     * A tool can return a diagnostic instead of throwing. Apply the same masking and reference.
+     */
+    public function logMessage(string $context, string $message): string
+    {
+        return $this->write($context, $this->mask($message));
+    }
+
+    private function write(string $context, string $entry): string
+    {
+        $reference = bin2hex(random_bytes(4));
+        $this->errorLogger->addLog($context, sprintf('[%s] %s', $reference, $entry));
 
         return $reference;
     }
@@ -183,12 +193,21 @@ class ErrorReporter
 
     private function describe(\Throwable $exception): string
     {
-        $message = (string)preg_replace(
+        return sprintf(
+            '%s: %s at %s:%d',
+            $exception::class,
+            $this->mask($exception->getMessage()),
+            $exception->getFile(),
+            $exception->getLine()
+        );
+    }
+
+    private function mask(string $message): string
+    {
+        return (string)preg_replace(
             array_keys(self::SECRETS),
             array_values(self::SECRETS),
-            $this->piiHeuristic->mask($exception->getMessage())
+            $this->piiHeuristic->mask($message)
         );
-
-        return sprintf('%s: %s at %s:%d', $exception::class, $message, $exception->getFile(), $exception->getLine());
     }
 }

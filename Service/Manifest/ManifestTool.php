@@ -140,8 +140,8 @@ class ManifestTool implements
     }
 
     /**
-     * The manifest's field rules, plus the rules for the structure this tool adds itself: its own
-     * error message, the `items` / `total_count` wrapper of a list and the `_links` it builds. The
+     * The manifest's field rules, plus the rules for the structure this tool adds itself:
+     * the `items` / `total_count` wrapper of a list and the `_links` it builds. The
      * privacy filter matches keys by name at every depth, so those structure rules would also open
      * a route's own field of the same name; guardStructure() takes such a field out of the result
      * before the filter sees it.
@@ -161,16 +161,15 @@ class ManifestTool implements
     }
 
     /**
-     * Rules the manifest cannot change. The error message is this tool's own: under a catch-all of
-     * strip the filter would drop it, and a failed write would read as done. The url of a link is
-     * signed with the admin secret key, so the model only ever sees a token for it.
+     * Rules the manifest cannot change. The url of a link is signed with the admin secret
+     * key, so the model only ever sees a token for it. Failures are handled before field rules.
      *
      * @param ActionDef $action
      * @return array<string, array{0: string, 1?: string}>
      */
     private function forcedRules(array $action): array
     {
-        $rules = [self::ERROR_KEY => [PiiClass::PUBLIC]];
+        $rules = [];
         if ($action['links'] !== []) {
             $rules['url'] = [PiiClass::TOKENISE, 'url'];
         }
@@ -660,7 +659,7 @@ class ManifestTool implements
         // A client_directive is carried to the admin's browser unfiltered; only a tool may send one.
         // The chat turns _links and admin_url into links in its answer, so those are this tool's
         // to add (from a <link>) and never a route's to bring along.
-        $reserved = [self::ERROR_KEY, self::DIRECTIVE_KEY, self::LINKS_KEY, self::ADMIN_URL_KEY];
+        $reserved = [self::ERROR_KEY, 'error_code', self::DIRECTIVE_KEY, self::LINKS_KEY, self::ADMIN_URL_KEY];
         if ($this->isPublicField($action, PiiClass::ANY)) {
             return $reserved;
         }

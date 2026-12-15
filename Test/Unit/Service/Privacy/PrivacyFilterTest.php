@@ -8,8 +8,9 @@ namespace MagoAssistant\Mago\Test\Unit\Service\Privacy;
 
 use MagoAssistant\Mago\Service\Privacy\ConversationVault;
 use MagoAssistant\Mago\Service\Privacy\PiiClass;
-use MagoAssistant\Mago\Service\Privacy\PiiHeuristic;
 use MagoAssistant\Mago\Service\Privacy\PrivacyFilter;
+use MagoAssistant\Mago\Service\Skills\System\CronStatus\HealthCheckAction;
+use MagoAssistant\Mago\Test\Unit\Fakes\PrivacyFixture;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 
@@ -91,7 +92,7 @@ class PrivacyFilterTest extends TestCase
 
     private function filter(?ConversationVault $vault = null): PrivacyFilter
     {
-        return new PrivacyFilter($vault ?? new ConversationVault(), new PiiHeuristic());
+        return PrivacyFixture::filter($vault);
     }
 
     #[Test]
@@ -187,11 +188,18 @@ class PrivacyFilterTest extends TestCase
     }
 
     #[Test]
-    public function itKeepsTheErrorEnvelopeSoAFailedLookupCanStillBeExplained(): void
+    public function itReplacesALegacyErrorIncludingAnyPublicFieldsBesideIt(): void
     {
-        $result = $this->filter()->filter(self::LOOKUP_ORDER_CLASSES, ['error' => 'Order not found: 000000549']);
+        $result = $this->filter()->filter(self::WILDCARD_PUBLIC, [
+            'error' => 'Order not found: 000000549',
+            'message' => 'Diagnostic marker',
+            'error_code' => 'unrecognized',
+            'reference' => '12345678',
+        ]);
 
-        self::assertSame(['error' => 'Order not found: 000000549'], $result);
+        self::assertSame(['error'], array_keys($result));
+        self::assertMatchesRegularExpression('/^The tool failed\..*Reference: [0-9a-f]{8}$/', $result['error']);
+        self::assertStringNotContainsString('000000549', $result['error']);
     }
 
     #[Test]
@@ -199,7 +207,31 @@ class PrivacyFilterTest extends TestCase
     {
         $result = $this->filter()->filter([], ['error' => 'Tool blew up']);
 
-        self::assertSame(['error' => 'Tool blew up'], $result);
+        self::assertStringContainsString('Reference: ', $result['error']);
+        self::assertStringNotContainsString('Tool blew up', $result['error']);
+    }
+
+    #[Test]
+    public function theCronHealthReportStillIncludesItsNumericErrorCountOnReplay(): void
+    {
+        $action = (new \ReflectionClass(HealthCheckAction::class))->newInstanceWithoutConstructor();
+        $result = ['last_24h' => ['success' => 80, 'error' => 3]];
+        $filter = $this->filter();
+
+        self::assertSame($result, $filter->filter($action->getFieldClassification(), $result));
+        self::assertSame(json_encode($result), $filter->storedResult((string)json_encode($result)));
+    }
+
+    #[Test]
+    public function neitherANestedErrorNorANonScalarErrorCanBypassTheFilter(): void
+    {
+        $result = $this->filter()->filter(self::WILDCARD_PUBLIC, [
+            'items' => [['sku' => 'ABC'], ['error' => ['message' => 'DIAGNOSTIC_MARKER']]],
+        ]);
+
+        self::assertSame(['sku' => 'ABC'], $result['items'][0]);
+        self::assertStringContainsString('Reference: ', $result['items'][1]['error']);
+        self::assertStringNotContainsString('DIAGNOSTIC_MARKER', (string)json_encode($result));
     }
 
     #[Test]

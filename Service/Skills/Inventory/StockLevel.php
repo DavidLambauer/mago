@@ -12,6 +12,7 @@ use Magento\CatalogInventory\Model\Stock;
 use Magento\Framework\Exception\NoSuchEntityException;
 use MagoAssistant\Mago\Api\Tool\AdminDescribedToolInterface;
 use MagoAssistant\Mago\Api\Tool\AvailabilityAwareToolInterface;
+use MagoAssistant\Mago\Api\Tool\ToolError;
 use MagoAssistant\Mago\Service\Privacy\PiiClass;
 
 /**
@@ -110,7 +111,7 @@ class StockLevel implements AvailabilityAwareToolInterface, AdminDescribedToolIn
     {
         $sku = trim((string)($params['sku'] ?? ''));
         if ($sku === '') {
-            return ['error' => 'stock_level needs a sku'];
+            return ToolError::MissingSku->result();
         }
 
         try {

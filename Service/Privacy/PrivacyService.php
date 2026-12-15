@@ -67,9 +67,49 @@ class PrivacyService
      */
     public function scrubMessages(array $messages): array
     {
+        $messages = $this->filterStoredFailures($messages);
         foreach ($messages as $index => $message) {
             if (is_string($message['content'] ?? null) && $message['content'] !== '') {
                 $messages[$index]['content'] = $this->heuristic->tokeniseFreeText($message['content'], $this->vault);
+            }
+        }
+
+        return $messages;
+    }
+
+    /**
+     * The history may predate the failure format. Confirmed writes have a result row, and
+     * the panel also saves a copy of the error on the assistant's call for its status line.
+     * The repository returns JSON call lists, the provider paths pass decoded lists.
+     *
+     * @param array<int,array<string,mixed>> $messages
+     * @return array<int,array<string,mixed>>
+     */
+    public function filterStoredFailures(array $messages): array
+    {
+        foreach ($messages as $index => $message) {
+            if (($message['role'] ?? '') === 'tool') {
+                $content = $message['content'] ?? '';
+                $messages[$index]['content'] = $this->filter->storedResult(is_string($content) ? $content : '');
+            }
+            $stored = $message['tool_calls'] ?? null;
+            if ($stored === null) {
+                continue;
+            }
+            $calls = is_string($stored) ? json_decode($stored, true) : $stored;
+            if (!is_array($calls)) {
+                $messages[$index]['tool_calls'] = null;
+                continue;
+            }
+            $filtered = $calls;
+            foreach ($calls as $key => $call) {
+                if (isset($call['status_error'])) {
+                    $error = $call['status_error'];
+                    $filtered[$key]['status_error'] = $this->filter->storedStatus(is_string($error) ? $error : '');
+                }
+            }
+            if ($filtered !== $calls) {
+                $messages[$index]['tool_calls'] = is_string($stored) ? json_encode($filtered) : $filtered;
             }
         }
 

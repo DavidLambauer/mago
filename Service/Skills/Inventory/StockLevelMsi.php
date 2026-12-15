@@ -17,6 +17,7 @@ use Magento\InventorySalesApi\Api\GetProductSalableQtyInterface;
 use Magento\InventorySalesApi\Api\IsProductSalableInterface;
 use MagoAssistant\Mago\Api\Tool\AdminDescribedToolInterface;
 use MagoAssistant\Mago\Api\Tool\AvailabilityAwareToolInterface;
+use MagoAssistant\Mago\Api\Tool\ToolError;
 use MagoAssistant\Mago\Service\Error\ErrorReporter;
 use MagoAssistant\Mago\Service\Privacy\PiiClass;
 
@@ -118,7 +119,7 @@ class StockLevelMsi implements AvailabilityAwareToolInterface, AdminDescribedToo
     {
         $sku = trim((string)($params['sku'] ?? ''));
         if ($sku === '') {
-            return ['error' => 'stock_level_msi needs a sku'];
+            return ToolError::MissingSku->result();
         }
         if (!$this->isAvailable()) {
             return ['error' => 'Multi-Source Inventory is not enabled on this store'];
