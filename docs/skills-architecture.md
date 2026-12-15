@@ -167,7 +167,9 @@ page, a block wherever its identifier is used, new content on an enabled page or
 and enabling or disabling one. Content holding scripts, frames, forms or event handlers gets an
 extra line, also on a disabled page. Editing a disabled page that stays disabled gets the plain
 card (#196). `product_links` `add_links`, `remove_links` and `set_positions` list every link they
-add, remove or move, per product.
+add, remove or move, per product. Each call can change up to 200 links (#391). The limit counts
+reverse links and every link that changes position. Skipped links do not count. Mago checks the
+limit when planning the confirmation and again before writing.
 `config_writer` uses it for storefront scripts, admin security, URLs, mail routing, developer,
 environment and sensitive settings, with the current and the new value (#245). The ACL still
 decides whether the admin may make the change at all.

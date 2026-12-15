@@ -7,7 +7,9 @@ declare(strict_types=1);
 namespace MagoAssistant\Mago\Service\Skills;
 
 use Magento\Framework\AuthorizationInterface;
+use MagoAssistant\Mago\Api\Skill\AdminAwareValidatingActionInterface;
 use MagoAssistant\Mago\Api\Skill\ValidatingActionInterface;
+use MagoAssistant\Mago\Api\Tool\AdminAwareValidatingToolInterface;
 use MagoAssistant\Mago\Api\Tool\ValidatingToolInterface;
 use MagoAssistant\Mago\Api\Skill\ActionInterface;
 use MagoAssistant\Mago\Api\Skill\CautionedActionInterface;
@@ -30,6 +32,7 @@ abstract class AbstractSkill implements
     HighImpactToolInterface,
     WritePlannerInterface,
     ValidatingToolInterface,
+    AdminAwareValidatingToolInterface,
     ActionAclAwareToolInterface,
     ExportableToolInterface
 {
@@ -247,6 +250,16 @@ abstract class AbstractSkill implements
         $action = $this->actions[$input['action'] ?? ''] ?? null;
 
         return $action instanceof ValidatingActionInterface ? $action->findRefusal($input) : null;
+    }
+
+    public function findRefusalFor(array $input, int $adminUserId): ?array
+    {
+        $action = $this->actions[$input['action'] ?? ''] ?? null;
+        if ($action instanceof AdminAwareValidatingActionInterface) {
+            return $action->findRefusalFor($input, $adminUserId);
+        }
+
+        return $this->findRefusal($input);
     }
 
     public function isReadOnly(): bool

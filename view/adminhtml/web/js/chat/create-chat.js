@@ -150,6 +150,8 @@ define([
         website: t('Website')
     };
     UI.labels.formRequired = t('required');
+    UI.labels.formConfirmSimilar = t('Create anyway');
+    UI.labels.formYes = t('yes');
     UI.labels.formNote = t('Fill in what you know, the rest can wait.');
     UI.labels.formSubmit = t('Send');
     // A ```mago fenced block holds a widget spec ({"type": "stat", ...} or a
@@ -307,6 +309,7 @@ define([
         return null;
     }
 
+    var isAtEnd = true;
     keepLatestInView();
 
     // Whatever lands at the end of the conversation (the thinking indicator, tool tags, the
@@ -315,10 +318,13 @@ define([
     // such as "Show 15 more" or a trace line, is not followed, or what they opened would slide
     // out of view. A sent question and a streaming answer still scroll on their own.
     function keepLatestInView() {
-        var isAtEnd = true;
         var isOpenedByAdmin = false;
         function followEnd() {
-            if (isAtEnd && !isOpenedByAdmin) msgs.scrollTop = msgs.scrollHeight;
+            if (!isAtEnd || isOpenedByAdmin) return;
+            // Enter focuses the first missing field before the observer sees the validation changes.
+            var focused = document.activeElement;
+            if (msgs.contains(focused) && focused.matches('.mago-form-input[aria-invalid="true"]')) return;
+            msgs.scrollTop = msgs.scrollHeight;
         }
         function readIsAtEnd() {
             isAtEnd = msgs.scrollHeight - msgs.scrollTop - msgs.clientHeight <= END_OF_CONVERSATION_MARGIN;
@@ -1040,6 +1046,8 @@ define([
         chat.classList.remove('is-empty');
         msgs.insertBefore(div, loading);
         msgs.scrollTop = msgs.scrollHeight;
+        // A fast reply can finish before the scroll event catches up with the new message.
+        isAtEnd = true;
         return div;
     }
 
@@ -2448,10 +2456,13 @@ define([
             if (imageAttachments) imageAttachments.clear();
         },
         showGreetingIfEmpty: function () {
-            if (msgs.children.length <= 1 && !conversationId) {
+            // No message on screen: the welcome and the "thinking" line are always in the region
+            if (!msgs.querySelector('.mago-message') && !conversationId) {
                 showGreeting();
             }
         },
+        // Send a message as if the admin had typed it. Ignored while an answer is still coming in.
+        ask: askFromWidget,
         focusInput: function () { input.focus(); },
         hideSlashMenu: hideSlashMenu,
         attachSlashField: attachSlashField,
