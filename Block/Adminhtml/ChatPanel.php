@@ -238,6 +238,8 @@ class ChatPanel extends Template
             'Website',
             'required',
             '%1 is required',
+            'Create anyway',
+            'yes',
             'Fill in what you know, the rest can wait.',
             'Wrong information',
             'Did not do what I asked',
