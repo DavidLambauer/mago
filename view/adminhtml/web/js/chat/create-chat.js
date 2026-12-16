@@ -1421,11 +1421,13 @@ define([
     // interactions are wired here once, for built-in and registered widgets alike:
     // data-mago-send sends its value as the next message, data-mago-focus moves the
     // focus to the input, and a value prompt (S10) sends the value the admin typed.
-    function askFromWidget(text) {
+    // shownText is what the admin's bubble shows: the widget's own label with names filled in,
+    // while text, still holding privacy tokens, is what goes to the server.
+    function askFromWidget(text, shownText) {
         if (!text || busy) return;
         input.value = text;
         input.dispatchEvent(new Event('input'));
-        send();
+        send({shownText: shownText});
     }
 
     // W22: an empty required field is pointed at instead of sent; a sent form locks, so the same
@@ -1471,7 +1473,10 @@ define([
         var sendEl = e.target.closest('[' + UI.sendAttr + ']');
         if (sendEl && scope.contains(sendEl)) {
             e.preventDefault();
-            askFromWidget(sendEl.getAttribute(UI.sendAttr).trim());
+            askFromWidget(
+                sendEl.getAttribute(UI.sendAttr).trim(),
+                sendEl.textContent.replace(/\s+/g, ' ').trim()
+            );
             return;
         }
         // Chips a value prompt draws carry no send value; they still ask their label
@@ -1849,7 +1854,7 @@ define([
         updatePrivacyHint('');
         setBusy(true);
         supersedeOpenCards();
-        addTextMsg('user', text, attachments);
+        addTextMsg('user', (sendOptions && sendOptions.shownText) || text, attachments);
 
         var msg = null;
         var content = null;
