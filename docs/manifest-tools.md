@@ -304,7 +304,7 @@ answered that way is left out unless the manifest gives `result` a rule, and so 
 
 **Reserved field names.** Mago reserves `error` and `error_code` for failures and `client_directive`
 for browser actions. It leaves these fields out of route records. A response containing only
-an `error` string stops the action as a failed call.
+an `error` string, with or without an `error_code`, stops the action as a failed call.
 The chat turns `_links` and `admin_url` in a result into links in its answer, so a route field with
 either name is always left out as well, at every depth: the links of a result come from the
 action's `<link>` and from nowhere else. `items`, `total_count`, `result`, `label` and `url` are what the tool

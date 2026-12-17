@@ -6,10 +6,13 @@ declare(strict_types=1);
 
 namespace MagoAssistant\Mago\Test\Unit\Service\Privacy;
 
+use MagoAssistant\Mago\Api\Tool\ToolError;
+use MagoAssistant\Mago\Api\Tool\ToolErrorException;
 use MagoAssistant\Mago\Service\Privacy\ConversationVault;
 use MagoAssistant\Mago\Service\Privacy\PiiClass;
 use MagoAssistant\Mago\Service\Privacy\PrivacyFilter;
 use MagoAssistant\Mago\Service\Skills\System\CronStatus\HealthCheckAction;
+use MagoAssistant\Mago\Test\Unit\Fakes\FakeLogger;
 use MagoAssistant\Mago\Test\Unit\Fakes\PrivacyFixture;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
@@ -209,6 +212,19 @@ class PrivacyFilterTest extends TestCase
 
         self::assertStringContainsString('Reference: ', $result['error']);
         self::assertStringNotContainsString('Tool blew up', $result['error']);
+    }
+
+    #[Test]
+    public function anExceptionThatNamesAReasonKeepsItWithoutALogEntry(): void
+    {
+        $log = new FakeLogger();
+
+        $result = PrivacyFixture::filter(log: $log)->filter([], [
+            'error' => new ToolErrorException(ToolError::InvalidPeriod),
+        ]);
+
+        self::assertSame(ToolError::InvalidPeriod->result(), $result);
+        self::assertSame([], $log->getMessages());
     }
 
     #[Test]

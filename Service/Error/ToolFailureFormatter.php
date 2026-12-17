@@ -7,6 +7,7 @@ declare(strict_types=1);
 namespace MagoAssistant\Mago\Service\Error;
 
 use MagoAssistant\Mago\Api\Tool\ToolError;
+use MagoAssistant\Mago\Api\Tool\ToolErrorException;
 
 /**
  * A failure replaces the whole result, including any public fields next to the diagnostic.
@@ -50,6 +51,9 @@ class ToolFailureFormatter
         }
 
         $error = $result['error'] ?? $code;
+        if ($error instanceof ToolErrorException) {
+            return $error->toolError->result();
+        }
         $reference = $error instanceof \Throwable
             ? $this->reporter->log('Tool Error', $error)
             : $this->reporter->logMessage('Tool Error', is_string($error) ? $error : 'Invalid tool error');

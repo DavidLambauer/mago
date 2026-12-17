@@ -351,6 +351,10 @@ class ManifestTool implements
             }
             $response = $this->call($action, $step, $values, $steps, $adminUserId, $storeCode);
             if ($this->isFailure($response)) {
+                // After a write the reason alone would hide that something changed
+                if ($written === [] && isset($response['error_code'])) {
+                    return $response;
+                }
                 $message = trim($response[self::ERROR_KEY]);
 
                 return $this->failed($this->afterEarlierSteps(
@@ -421,7 +425,8 @@ class ManifestTool implements
      */
     private function isFailure(array $response): bool
     {
-        return count($response) === 1 && is_string($response[self::ERROR_KEY] ?? null);
+        return is_string($response[self::ERROR_KEY] ?? null)
+            && array_diff_key($response, [self::ERROR_KEY => true, 'error_code' => true]) === [];
     }
 
     /**

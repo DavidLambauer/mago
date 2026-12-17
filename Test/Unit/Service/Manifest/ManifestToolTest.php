@@ -1026,6 +1026,36 @@ final class ManifestToolTest extends TestCase
     }
 
     /**
+     * A reason the API client knows reaches the merchant, unless an earlier write makes it half the story
+     */
+    #[Test]
+    public function aKnownReasonIsKeptOnlyWhenNothingWasWrittenBefore(): void
+    {
+        $tool = $this->tool(
+            '<config version="1"><tool name="t" acl="V::a" module="Vendor_Module" description="d">'
+            . '<action name="approve" description="d">'
+            . '<step name="load" method="GET" path="rma/5"/>'
+            . '<step name="save" method="PUT" path="rma/5"/>'
+            . '<step name="comment" method="POST" path="rma/5/comments"/>'
+            . '</action></tool></config>'
+        );
+        $denied = ['error' => 'Denied', 'error_code' => 'access_denied'];
+        $input = ['action' => 'approve', '_admin_user_id' => self::ADMIN_ID];
+
+        $this->api->withResponse(FakeInternalApiClient::GET, 'rma/5', $denied);
+        self::assertSame($denied, $tool->execute($input));
+        self::assertSame(['GET'], array_column($this->api->calls(), 'method'), 'nothing runs after the denial');
+
+        $this->api
+            ->withResponse(FakeInternalApiClient::GET, 'rma/5', ['entity_id' => 5])
+            ->withResponse(FakeInternalApiClient::PUT, 'rma/5', ['entity_id' => 5])
+            ->withResponse(FakeInternalApiClient::POST, 'rma/5/comments', $denied);
+        $result = $tool->execute($input);
+        self::assertSame(['error'], array_keys($result));
+        self::assertStringContainsString('The earlier step save was already carried out', $result['error']);
+    }
+
+    /**
      * A later step that fails does not undo the earlier ones; the model must not report the whole
      * action as failed and run the first write again.
      */

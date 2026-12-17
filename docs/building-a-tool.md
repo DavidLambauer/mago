@@ -124,6 +124,16 @@ For a missing SKU use `ToolError::MissingSku->result()`. Mago builds the message
 code and discards any accompanying text or fields. Keep `error` and `error_code` reserved
 for failures. A tool can also return just `['error_code' => 'missing_store_view']`.
 
+A helper that cannot return a result throws `ToolErrorException` with the same reason, for
+example `throw new ToolErrorException(ToolError::InvalidPeriod)`.
+
+A lookup that finds nothing is `ToolError::NotFound`. When one call looks up several records,
+report a miss in its own row, such as `['sku' => 'A-1', 'found' => false]`. An `error` in a row
+replaces the whole row, so nobody can tell which record it was about.
+
+`InternalApiClientInterface` adds the code for a denied permission or a missing record. Return
+that result unchanged to keep the reason; text you put around it only reaches the local log.
+
 An unrecognized code, a thrown exception or an existing `['error' => '...']` result still
 marks the action as failed. Mago logs the diagnostic with its usual masking in
 `var/log/mago-error.log`. The provider and conversation history get a generic message with

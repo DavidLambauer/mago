@@ -17,6 +17,12 @@ enum ToolError: string
     case MissingSku = 'missing_sku';
     case TooManySkus = 'too_many_skus';
     case InvalidId = 'invalid_id';
+    case InvalidPeriod = 'invalid_period';
+    case InvalidScope = 'invalid_scope';
+    case NotFound = 'not_found';
+    case UnknownField = 'unknown_field';
+    case LockedField = 'locked_field';
+    case StaleForm = 'stale_form';
     case AccessDenied = 'access_denied';
     case UnknownTool = 'unknown_tool';
     case InvalidCharacter = 'invalid_character';
@@ -37,6 +43,17 @@ enum ToolError: string
             self::MissingSku => 'Provide the product SKU.',
             self::TooManySkus => 'Too many SKUs in one call. Split them over several calls.',
             self::InvalidId => 'Choose an available ID. Use the status action to list the options.',
+            // The vocabulary of PeriodParser, so the model can correct the call itself
+            self::InvalidPeriod => 'Choose a valid period: today, yesterday, 7days, 30days, this_month, last_month, '
+                . 'this_year, last_year, all, a year (YYYY), a month (YYYY-MM), a day (YYYY-MM-DD) or a range '
+                . '(YYYY-MM-DD:YYYY-MM-DD).',
+            self::InvalidScope => 'Choose the default scope with ID 0, an existing website or an existing store view.',
+            self::NotFound => 'No match was found. Check the ID, number, SKU or name and try again.',
+            self::UnknownField => 'That field is not on this form. Use the describe_form action to see the '
+                . 'available fields.',
+            self::LockedField => 'That field cannot be changed from the chat. If the page allows it, edit it there.',
+            self::StaleForm => 'That is no longer the form on screen. Use the describe_form action to get the current '
+                . 'form before trying again.',
             self::AccessDenied => 'Access denied. Ask an administrator to check your permissions for this action.',
             self::UnknownTool => 'This tool is unavailable. Choose an available tool.',
             self::InvalidCharacter => 'An argument contains an invisible control character. Nothing was saved. '

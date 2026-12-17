@@ -60,6 +60,9 @@ class ErrorReporter
         ImageAttachmentException::class,
     ];
 
+    /** @var array<string,true> References issued in this request */
+    private array $issued = [];
+
     public function __construct(
         private readonly ErrorLogger $errorLogger,
         private readonly PiiHeuristic $piiHeuristic
@@ -169,12 +172,29 @@ class ErrorReporter
      */
     public function logMessage(string $context, string $message): string
     {
-        return $this->write($context, $this->mask($message));
+        return $this->write($context, $this->mask($message), $this->issuedReferenceIn($message));
     }
 
-    private function write(string $context, string $entry): string
+    /**
+     * A tool often wraps a failure that is already logged ("Failed to create page: ... Reference: x").
+     * Keep that reference, so support finds the cause and the wrapper in one search.
+     */
+    private function issuedReferenceIn(string $message): ?string
     {
-        $reference = bin2hex(random_bytes(4));
+        preg_match_all('/\b[a-f0-9]{8}\b/', $message, $matches);
+        foreach ($matches[0] as $candidate) {
+            if (isset($this->issued[$candidate])) {
+                return $candidate;
+            }
+        }
+
+        return null;
+    }
+
+    private function write(string $context, string $entry, ?string $reference = null): string
+    {
+        $reference ??= bin2hex(random_bytes(4));
+        $this->issued[$reference] = true;
         $this->errorLogger->addLog($context, sprintf('[%s] %s', $reference, $entry));
 
         return $reference;
