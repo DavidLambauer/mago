@@ -60,6 +60,7 @@ class ConversationVault
             $this->tokenByValue = [];
             $this->valueByToken = [];
             $this->counters = [];
+            $this->concealMap = null;
         }
 
         $this->conversationId = $conversationId;

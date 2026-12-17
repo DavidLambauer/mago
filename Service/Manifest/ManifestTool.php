@@ -413,9 +413,9 @@ class ManifestTool implements
     }
 
     /**
-     * A failed call is exactly ['error' => message], the shape the API client hands back. A record
-     * that merely has a field called `error` (a log entry, a sync job) is a result, not a failure.
-     * The message may be empty: an exception without a text is a failure all the same.
+     * The API client reserves this shape for failures. ServiceDispatcher replaces a route's lone
+     * error text before it can be mistaken for the client's message. A field in a larger record
+     * goes through guardStructure(). Even an empty failure must stop subsequent writes.
      *
      * @param array<array-key, mixed> $response
      */

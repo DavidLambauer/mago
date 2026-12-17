@@ -635,6 +635,7 @@
                 <item name="get_attribute_options" xsi:type="object">MagoAssistant\Mago\Service\Skills\Catalog\ProductManagement\GetAttributeOptionsAction</item>
                 <item name="list_categories" xsi:type="object">MagoAssistant\Mago\Service\Skills\Catalog\ProductManagement\ListCategoriesAction</item>
                 <item name="create_product" xsi:type="object">MagoAssistant\Mago\Service\Skills\Catalog\ProductManagement\CreateProductAction</item>
+                <item name="duplicate_product" xsi:type="object">MagoAssistant\Mago\Service\Skills\Catalog\ProductManagement\DuplicateProductAction</item>
                 <item name="add_configurable_variants" xsi:type="object">MagoAssistant\Mago\Service\Skills\Catalog\ProductManagement\AddConfigurableVariantsAction</item>
             </argument>
         </arguments>

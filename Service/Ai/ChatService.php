@@ -1106,7 +1106,7 @@ class ChatService implements ChatServiceInterface
             if ($adminUserId !== null) {
                 $input['_admin_user_id'] = $adminUserId;
             }
-            return $this->presentToolResult($tool, $input, $tool->execute($input), $classes, $toolCall['name']);
+            return $this->presentToolResult($tool, $input, $tool->execute($input), $classes);
         } catch (\Throwable $e) {
             return $this->privacyService->filterToolResult([], ['error' => $e]);
         }
@@ -1125,9 +1125,9 @@ class ChatService implements ChatServiceInterface
         ToolInterface $tool,
         array $input,
         array $result,
-        array $classes,
-        string $toolName
+        array $classes
     ): array {
+        $toolName = $tool->getName();
         $linksBefore = count($this->pendingEntityLinks);
         $presented = [];
         $this->privacyService->holdNewTokens();

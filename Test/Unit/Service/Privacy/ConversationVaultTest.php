@@ -167,10 +167,12 @@ class ConversationVaultTest extends TestCase
 
         $vault->beginConversation(1);
         $first = $vault->tokenise('one@example.com', 'email');
+        self::assertSame($first, $vault->concealKnownValues('one@example.com'));
 
         $vault->beginConversation(2);
 
         self::assertFalse($vault->has($first), 'a token from another conversation must not resolve');
+        self::assertSame('one@example.com', $vault->concealKnownValues('one@example.com'));
         self::assertSame('I mailed ' . $first, $vault->rehydrate('I mailed ' . $first));
     }
 

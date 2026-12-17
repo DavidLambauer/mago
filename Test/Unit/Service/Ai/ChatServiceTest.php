@@ -8,11 +8,13 @@ namespace MagoAssistant\Mago\Test\Unit\Service\Ai;
 
 use MageOS\AiBase\Api\AiClientInterface;
 use Magento\Framework\AuthorizationInterface;
+use Magento\Framework\Exception\LocalizedException;
 use Magento\Framework\Serialize\Serializer\Json;
 use Magento\Store\Model\StoreManagerInterface;
 use MagoAssistant\Mago\Api\Ai\PromptContributorInterface;
 use MagoAssistant\Mago\Api\Acl;
 use MagoAssistant\Mago\Api\Config\RepositoryInterface;
+use MagoAssistant\Mago\Api\Skill\ActionInterface;
 use MagoAssistant\Mago\Logger\DebugLogger;
 use MagoAssistant\Mago\Logger\ErrorLogger;
 use MagoAssistant\Mago\Model\Conversation\CompositePolicy;
@@ -1687,6 +1689,66 @@ final class ChatServiceTest extends TestCase
         self::assertStringNotContainsString('abc123secret', $toolMessage);
         self::assertStringContainsString('mago://customer_1', $toolMessage);
         self::assertStringContainsString('Amsterdam', $toolMessage);
+    }
+
+    #[Test]
+    public function anErrorNeverSendsTheRealValueOfAnArgumentToTheProvider(): void
+    {
+        $vault = new ConversationVault();
+        $vault->tokenise('Li', 'name');
+        $lookup = new FakeAction('find', true, ['filters' => ['type' => 'array']], '', [
+            'items' => [['error' => 'Missing Li']],
+        ]);
+        $this->grants['lookup'] = 'read';
+        $service = $this->buildChatService(
+            [new FakeSkill('lookup', new FakeAuthorization(), ['find' => $lookup])],
+            $this->privacyService($vault)
+        );
+        $this->responses = [[
+            'content' => '',
+            'tool_calls' => [[
+                'id' => 'call_1',
+                'name' => 'lookup',
+                'input' => ['action' => 'find', 'filters' => ['mago://name\_1']],
+            ]],
+        ]];
+
+        $service->processMessage([$this->userMessage()], null, self::ADMIN_ID);
+
+        self::assertSame(['Li'], $lookup->executedParams()['filters']);
+        $sent = $this->lastMessageOfRole($this->requests[1], 'tool')['content'];
+        self::assertStringNotContainsString('Li', $sent);
+        self::assertStringContainsString('Reference: ', $sent);
+    }
+
+    #[Test]
+    public function aThrownErrorOnConfirmationNeverReturnsTheRealValue(): void
+    {
+        $vault = new ConversationVault();
+        $token = $vault->tokenise('Li', 'name');
+        $log = new FakeLogger();
+        $write = $this->createMock(ActionInterface::class);
+        $write->method('getName')->willReturn('save');
+        $write->method('getParameterSchema')->willReturn(['name' => ['type' => 'string']]);
+        $write->expects(self::once())->method('execute')->willReturnCallback(
+            static fn (array $input) => throw new LocalizedException(__('Cannot save %1', $input['name']))
+        );
+        $this->grants['writer'] = 'write';
+        $service = $this->buildChatService(
+            [new FakeSkill('writer', new FakeAuthorization(), ['save' => $write])],
+            PrivacyFixture::service($vault, $log)
+        );
+
+        $result = $service->executeConfirmedTools([[
+            'id' => 'call_1',
+            'name' => 'writer',
+            'input' => ['action' => 'save', 'name' => $token],
+        ]], self::ADMIN_ID);
+
+        self::assertSame(['error'], array_keys($result['call_1']));
+        self::assertStringContainsString('Reference: ', $result['call_1']['error']);
+        self::assertStringNotContainsString('Cannot save', $result['call_1']['error']);
+        self::assertStringContainsString('Cannot save Li', implode("\n", $log->getMessages()));
     }
 
     #[Test]

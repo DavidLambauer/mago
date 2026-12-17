@@ -185,8 +185,8 @@ class CreateProductAction implements ActionInterface, ValidatingActionInterface,
 Only pass values the user actually gave. Never invent qty, weight, descriptions, categories or
 other attributes to make the product look complete; leave them out and the store's defaults apply.
 Deriving a SKU from the name (uppercase, dashes) and assuming product_type "simple" is fine, say so.
-As soon as you have a name, CALL create_product with everything the user gave — do not ask anything
-in plain text first. Price is required for simple, virtual, downloadable, configurable and
+For a product from scratch, call create_product as soon as you have a name, with everything the user
+gave. Do not ask anything in plain text first. Price is required for simple, virtual, downloadable, configurable and
 fixed-price bundle products. When the price is missing, or the request carries nothing beyond a name
 and price, the call returns "ask_fields" instead of creating anything: ask for all of them at once
 with the productForm widget the hint spells out (one short sentence, then the form; never a text

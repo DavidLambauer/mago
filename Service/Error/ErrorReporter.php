@@ -144,6 +144,13 @@ class ErrorReporter
             : (string)__('The tool failed unexpectedly. Reference: %1 (see var/log/mago-error.log).', $reference);
     }
 
+    public function reportRouteFailure(\Throwable $exception): string
+    {
+        $reference = $this->log('Internal API', $exception);
+
+        return 'The store could not complete the request. Reference: ' . $reference;
+    }
+
     /**
      * Log the exception with personal data masked, and return the reference it is logged under
      */

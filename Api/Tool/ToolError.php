@@ -15,6 +15,7 @@ enum ToolError: string
 {
     case MissingStoreView = 'missing_store_view';
     case MissingSku = 'missing_sku';
+    case TooManySkus = 'too_many_skus';
     case InvalidId = 'invalid_id';
     case AccessDenied = 'access_denied';
     case UnknownTool = 'unknown_tool';
@@ -34,6 +35,7 @@ enum ToolError: string
         $message = match ($this) {
             self::MissingStoreView => 'Choose a store view.',
             self::MissingSku => 'Provide the product SKU.',
+            self::TooManySkus => 'Too many SKUs in one call. Split them over several calls.',
             self::InvalidId => 'Choose an available ID. Use the status action to list the options.',
             self::AccessDenied => 'Access denied. Ask an administrator to check your permissions for this action.',
             self::UnknownTool => 'This tool is unavailable. Choose an available tool.',
