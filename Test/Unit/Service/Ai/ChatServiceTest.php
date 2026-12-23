@@ -8,11 +8,13 @@ namespace MagoAssistant\Mago\Test\Unit\Service\Ai;
 
 use MageOS\AiBase\Api\AiClientInterface;
 use Magento\Framework\AuthorizationInterface;
+use Magento\Framework\Exception\LocalizedException;
 use Magento\Framework\Serialize\Serializer\Json;
 use Magento\Store\Model\StoreManagerInterface;
 use MagoAssistant\Mago\Api\Ai\PromptContributorInterface;
 use MagoAssistant\Mago\Api\Acl;
 use MagoAssistant\Mago\Api\Config\RepositoryInterface;
+use MagoAssistant\Mago\Api\Skill\ActionInterface;
 use MagoAssistant\Mago\Logger\DebugLogger;
 use MagoAssistant\Mago\Logger\ErrorLogger;
 use MagoAssistant\Mago\Model\Ai\CompositePromptContributor;
@@ -35,6 +37,7 @@ use MagoAssistant\Mago\Service\Tool\ToolRegistry;
 use MagoAssistant\Mago\Service\Usage\UsageLogger;
 use MagoAssistant\Mago\Test\Unit\Fakes\BuildsStoreLayouts;
 use MagoAssistant\Mago\Test\Unit\Fakes\FakeAction;
+use MagoAssistant\Mago\Test\Unit\Fakes\FakeAdminAwareAction;
 use MagoAssistant\Mago\Test\Unit\Fakes\FakeExportableAction;
 use MagoAssistant\Mago\Test\Unit\Fakes\FakeCautionedAction;
 use MagoAssistant\Mago\Test\Unit\Fakes\FakeConfigRepository;
@@ -105,7 +108,8 @@ final class ChatServiceTest extends TestCase
         ?PrivacyService $privacy = null,
         bool $answerWidgets = false,
         bool $isDebugEnabled = false,
-        ?PromptContributorInterface $promptContributor = null
+        ?PromptContributorInterface $promptContributor = null,
+        ?ErrorReporter $reporter = null
     ): ChatService
     {
         $authorization = $this->createMock(AuthorizationInterface::class);
@@ -161,7 +165,7 @@ final class ChatServiceTest extends TestCase
             $client,
             $toolRegistry,
             new DebugLogger($this->debugLog, $json, $config),
-            new ErrorReporter(new ErrorLogger(new FakeLogger(), $json), new PiiHeuristic()),
+            $reporter ?? new ErrorReporter(new ErrorLogger(new FakeLogger(), $json), new PiiHeuristic()),
             $this->usageLogger,
             new StoreScopeContext($this->singleStoreManager()),
             new AnswerWidgets(new ErrorLogger(new FakeLogger(), new Json())),
@@ -1573,6 +1577,73 @@ final class ChatServiceTest extends TestCase
     }
 
     #[Test]
+    public function itConcealsEvenShortArgumentsInErrorsSentToTheProvider(): void
+    {
+        $vault = new ConversationVault();
+        $vault->tokenise('Li', 'name');
+        $vault->tokenise('XYZ', 'order');
+        $reporter = new ErrorReporter(new ErrorLogger(new FakeLogger(), new Json()), new PiiHeuristic());
+        $failure = $reporter->reportRouteFailure(new LocalizedException(__('Private text')));
+        // Force a collision between the rehydrated id and part of the issued reference.
+        $id = substr($failure, -1);
+        $vault->tokenise($id, 'customer');
+        $lookup = new FakeAction('find', true, ['filters' => ['type' => 'array']], '', [
+            'error' => 'XYZ: Li (#' . $id . ') ' . $failure,
+            'items' => [['error' => 'Missing Li']],
+            'summary' => 'Value ' . $id,
+        ]);
+        $this->grants['lookup'] = 'read';
+        $service = $this->buildChatService(
+            [new FakeSkill('lookup', new FakeAuthorization(), ['find' => $lookup])],
+            $this->privacyService($vault),
+            reporter: $reporter
+        );
+        $this->responses = [[
+            'content' => '',
+            'tool_calls' => [[
+                'id' => 'call_1',
+                'name' => 'lookup',
+                'input' => ['action' => 'find', 'filters' => ['mago://name\_1', '#mago://customer_1']],
+            ]],
+        ]];
+
+        $service->processMessage([$this->userMessage()], null, self::ADMIN_ID);
+
+        self::assertSame(['Li', '#' . $id], $lookup->executedParams()['filters']);
+        $sent = $this->lastMessageOfRole($this->requests[1], 'tool')['content'];
+        self::assertStringNotContainsString('Li', $sent);
+        self::assertStringContainsString('XYZ: mago://name_1 (#mago://customer_1) ' . $failure, $sent);
+        self::assertStringContainsString('Missing mago://name_1', $sent);
+        self::assertStringContainsString('Value ' . $id, $sent);
+    }
+
+    #[Test]
+    public function aThrownErrorOnConfirmationAlsoConcealsTheShortValue(): void
+    {
+        $vault = new ConversationVault();
+        $token = $vault->tokenise('Li', 'name');
+        $write = $this->createMock(ActionInterface::class);
+        $write->method('getName')->willReturn('save');
+        $write->method('getParameterSchema')->willReturn(['name' => ['type' => 'string']]);
+        $write->expects(self::once())->method('execute')->willReturnCallback(
+            static fn (array $input) => throw new LocalizedException(__('Cannot save %1', $input['name']))
+        );
+        $this->grants['writer'] = 'write';
+        $service = $this->buildChatService(
+            [new FakeSkill('writer', new FakeAuthorization(), ['save' => $write])],
+            $this->privacyService($vault)
+        );
+
+        $result = $service->executeConfirmedTools([[
+            'id' => 'call_1',
+            'name' => 'writer',
+            'input' => ['action' => 'save', 'name' => $token],
+        ]], self::ADMIN_ID);
+
+        self::assertSame(['error' => 'Cannot save ' . $token], $result['call_1']);
+    }
+
+    #[Test]
     public function itRehydratesAConfirmedPersonalValueIntoTheWrite(): void
     {
         $this->grants['cms_data'] = 'write';
@@ -1947,6 +2018,32 @@ final class ChatServiceTest extends TestCase
 
         self::assertSame(0, $tool->getRefusalChecks());
         self::assertStringContainsString('you have not been given it', (string)json_encode($this->requests[1]));
+    }
+
+    #[Test]
+    public function aRefusalThatNeedsTheAdminIsAskedWithTheAdminAndAnsweredBeforeTheCard(): void
+    {
+        $this->grants['product_management'] = 'write';
+        $action = new FakeAdminAwareAction('create_product', ['not_created' => true, 'ask_fields' => ['price']]);
+        $authorization = $this->createMock(AuthorizationInterface::class);
+        $authorization->method('isAllowed')->willReturn(true);
+        $service = $this->buildChatService([new FakeSkill('product_management', $authorization, ['create_product' => $action])]);
+        $this->responses = [
+            ['content' => '', 'tool_calls' => [[
+                'id' => 'call_1',
+                'name' => 'product_management',
+                'input' => ['action' => 'create_product', 'sku' => 'ABC-1', 'name' => 'Mug'],
+            ]]],
+            ['content' => 'Fill this in', 'tool_calls' => []],
+        ];
+
+        $result = $service->processMessageStreaming([$this->userMessage()], static function (): void {
+        }, null, self::ADMIN_ID);
+
+        self::assertCount(1, $action->refusalChecks);
+        self::assertSame(self::ADMIN_ID, $action->refusalChecks[0]['adminUserId']);
+        self::assertArrayNotHasKey('pending_confirmation', $result);
+        self::assertStringContainsString('ask_fields', (string)json_encode($this->requests[1]));
     }
 
     #[Test]
