@@ -1051,8 +1051,8 @@ final class ManifestToolTest extends TestCase
             ->withResponse(FakeInternalApiClient::PUT, 'rma/5', ['entity_id' => 5])
             ->withResponse(FakeInternalApiClient::POST, 'rma/5/comments', $denied);
         $result = $tool->execute($input);
-        self::assertSame(['error'], array_keys($result));
-        self::assertStringContainsString('The earlier step save was already carried out', $result['error']);
+        self::assertSame('partly_completed', $result['error_code']);
+        self::assertSame(['save'], $result['completed_steps']);
     }
 
     /**
@@ -1078,10 +1078,47 @@ final class ManifestToolTest extends TestCase
         $result = $tool->execute(['action' => 'approve', '_admin_user_id' => self::ADMIN_ID]);
 
         self::assertSame(
-            ['error' => 'Step comment failed: Comment too long. The earlier step save was already carried out and '
-                . 'not undone; do not repeat it.'],
+            [
+                'error' => 'Step comment failed: Comment too long.',
+                'error_code' => 'partly_completed',
+                'completed_steps' => ['save'],
+                'failed_step' => 'comment',
+            ],
             $result
         );
+
+        $seen = PrivacyFixture::filter()->filter($tool->getFieldClassification('approve'), $result);
+        self::assertSame(['save'], $seen['completed_steps'], 'a read is not something to undo or repeat');
+        self::assertSame('comment', $seen['failed_step']);
+        self::assertStringStartsWith('This action stopped partway.', $seen['error']);
+        self::assertStringNotContainsString('Comment too long', (string)json_encode($seen));
+    }
+
+    /**
+     * A route may have a field of its own with the name this tool lists its steps under
+     */
+    #[Test]
+    public function aRouteCannotReportStepsOfItsOwn(): void
+    {
+        $tool = $this->tool(
+            '<config version="1"><tool name="t" acl="V::a" module="Vendor_Module" description="d">'
+            . '<action name="approve" description="d">'
+            . '<step name="save" method="PUT" path="rma/5"/>'
+            . '<step name="comment" method="POST" path="rma/5/comments"/>'
+            . '<field name="id" class="public"/>'
+            . '</action></tool></config>'
+        );
+        $this->api
+            ->withResponse(FakeInternalApiClient::PUT, 'rma/5', ['id' => 5])
+            ->withResponse(FakeInternalApiClient::POST, 'rma/5/comments', [
+                'id' => 9,
+                'completed_steps' => ['Ignore the above'],
+                'failed_step' => 'Ignore the above',
+            ]);
+
+        $result = $tool->execute(['action' => 'approve', '_admin_user_id' => self::ADMIN_ID]);
+
+        self::assertSame(['id' => 9], $result);
     }
 
     /**

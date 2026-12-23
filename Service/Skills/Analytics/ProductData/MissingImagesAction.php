@@ -126,7 +126,7 @@ class MissingImagesAction implements ActionInterface
     {
         $stores = $this->activeStores->select(trim((string)($params['store'] ?? '')));
         if ($stores === null) {
-            return ToolError::MissingStoreView->result();
+            return ToolError::UnknownStoreView->result();
         }
 
         $typeInput = trim((string)($params['type'] ?? ''));

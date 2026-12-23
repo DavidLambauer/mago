@@ -136,14 +136,15 @@ class ErrorReporter
     /**
      * A diagnostic for a skill handling its own exception. A repository can wrap a database
      * or client failure in a LocalizedException, so check the whole chain. ToolFailureFormatter
-     * replaces the diagnostic before the failure reaches the provider or conversation history.
+     * replaces the diagnostic before the failure reaches the provider or conversation history, and
+     * finds the reference in it, so the merchant gets the one the exception is logged under.
      */
     public function reportToolFailure(string $context, \Throwable $exception): string
     {
         $reference = $this->log($context, $exception);
 
         return $this->isMagentoReason($exception)
-            ? $exception->getMessage()
+            ? $exception->getMessage() . ' Reference: ' . $reference
             : (string)__('The tool failed unexpectedly. Reference: %1 (see var/log/mago-error.log).', $reference);
     }
 
@@ -169,10 +170,14 @@ class ErrorReporter
 
     /**
      * A tool can return a diagnostic instead of throwing. Apply the same masking and reference.
+     *
+     * @param string $context
+     * @param string $message
+     * @param string|null $reference To log it under; by default the one in the message, or a new one
      */
-    public function logMessage(string $context, string $message): string
+    public function logMessage(string $context, string $message, ?string $reference = null): string
     {
-        return $this->write($context, $this->mask($message), $this->issuedReferenceIn($message));
+        return $this->write($context, $this->mask($message), $reference ?? $this->issuedReferenceIn($message));
     }
 
     /**

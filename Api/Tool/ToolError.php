@@ -14,6 +14,7 @@ namespace MagoAssistant\Mago\Api\Tool;
 enum ToolError: string
 {
     case MissingStoreView = 'missing_store_view';
+    case UnknownStoreView = 'unknown_store_view';
     case MissingSku = 'missing_sku';
     case TooManySkus = 'too_many_skus';
     case InvalidId = 'invalid_id';
@@ -30,6 +31,8 @@ enum ToolError: string
     case CustomerText = 'customer_text';
     case MaskedValue = 'masked_value';
     case ChangedCall = 'changed_call';
+    /** The only reason that keeps the other fields of the result, so a tool can list what it did */
+    case PartlyCompleted = 'partly_completed';
 
     /**
      * Keep the string error for callers that already check or display it.
@@ -40,6 +43,8 @@ enum ToolError: string
     {
         $message = match ($this) {
             self::MissingStoreView => 'Choose a store view.',
+            self::UnknownStoreView => 'That store view does not exist or is disabled. Choose one of the store views '
+                . 'listed under Stores > All Stores.',
             self::MissingSku => 'Provide the product SKU.',
             self::TooManySkus => 'Too many SKUs in one call. Split them over several calls.',
             self::InvalidId => 'Choose an available ID. Use the status action to list the options.',
@@ -66,6 +71,8 @@ enum ToolError: string
                 . 'to enter it directly on the form or in the request.',
             self::ChangedCall => 'What this action sends has changed since it was shown, so nothing was done. '
                 . 'Propose the action again, so the admin can confirm what is sent now.',
+            self::PartlyCompleted => 'This action stopped partway. The changes it had already made are still in place, '
+                . 'so do not repeat them.',
         };
 
         return ['error' => $message, 'error_code' => $this->value];

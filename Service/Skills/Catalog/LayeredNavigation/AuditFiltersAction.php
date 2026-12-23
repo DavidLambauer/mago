@@ -106,7 +106,7 @@ class AuditFiltersAction implements ActionInterface
     {
         $store = $this->store(trim((string)($params['store'] ?? '')));
         if ($store === null) {
-            return ToolError::MissingStoreView->result();
+            return ToolError::UnknownStoreView->result();
         }
         $storeId = (int)$store->getId();
         $category = $this->category(trim((string)($params['category'] ?? '')), $storeId);

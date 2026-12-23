@@ -101,7 +101,7 @@ final class AttributeFillRateActionTest extends TestCase
 
         $result = $this->action($report)->execute(['action' => 'attribute_fill_rate', 'store' => 'closed'], 1);
 
-        self::assertSame(ToolError::MissingStoreView->result(), $result);
+        self::assertSame(ToolError::UnknownStoreView->result(), $result);
         self::assertSame([], $report->scopes);
     }
 

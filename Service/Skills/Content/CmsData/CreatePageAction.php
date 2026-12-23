@@ -124,7 +124,7 @@ class CreatePageAction implements CautionedActionInterface
         $storeCode = $this->scopeContext->getRestStoreCode($storeId);
         if ($storeCode === null) {
             return [
-                'error_code' => ToolError::MissingStoreView->value,
+                'error_code' => ToolError::UnknownStoreView->value,
                 'error' => $this->scopeContext->getUnknownStoreViewError($storeId),
             ];
         }

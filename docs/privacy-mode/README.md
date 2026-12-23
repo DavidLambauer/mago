@@ -60,7 +60,8 @@ return [PiiClass::ANY => [PiiClass::PUBLIC]];
 ```
 
 Mago handles [tool failures](../building-a-tool.md#reporting-a-failure) before field classification
-and checks stored results again when a chat reopens. Reserve `error` and `error_code` for failures.
+and checks stored results again when a chat reopens. Only what a partly completed write lists goes through
+the field rules. Reserve `error` and `error_code` for failures.
 A nested integer count such as `last_24h.error` needs its own field rule. Do not declare `admin_url`
 (always stripped centrally, it embeds the admin secret key; the panel re-attaches deep links
 UI-side). A field carrying a full backend URL under another name is `[PiiClass::TOKENISE, 'url']`

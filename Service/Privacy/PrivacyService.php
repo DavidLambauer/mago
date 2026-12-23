@@ -50,11 +50,12 @@ class PrivacyService
      *
      * @param array<string,array{0:string,1?:string}> $classes
      * @param array<string,mixed> $result
+     * @param string $source The tool and action the result is from, for the log entry of a failure
      * @return array<string,mixed>
      */
-    public function filterToolResult(array $classes, array $result): array
+    public function filterToolResult(array $classes, array $result, string $source = ''): array
     {
-        return $this->filter->filter($classes, $result);
+        return $this->filter->filter($classes, $result, $source);
     }
 
     /**

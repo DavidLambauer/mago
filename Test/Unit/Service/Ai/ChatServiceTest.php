@@ -589,6 +589,7 @@ final class ChatServiceTest extends TestCase
         $log = $this->errorLog->getMessages();
         self::assertCount(1, $log);
         self::assertStringContainsString('[' . $matches[1] . '] DIAGNOSTIC_MARKER [email] token=[redacted]', $log[0]);
+        self::assertStringContainsString('Tool Error cms_data check_links', $log[0]);
     }
 
     #[Test]
@@ -1327,6 +1328,35 @@ final class ChatServiceTest extends TestCase
         self::assertContains(['form_apply', $directive], $events);
         self::assertTrue($results['call_1']['_truncated']);
         self::assertArrayNotHasKey('client_directive', $results['call_1']);
+    }
+
+    /**
+     * Cut like any other result, a long list of what was done would take the error with it
+     */
+    #[Test]
+    public function aPartlyCompletedWriteStaysAFailureWhenItsListIsTooBigToKeep(): void
+    {
+        $service = $this->serviceWithTool((new FakeTool('options', ['delete'], []))->withResult([
+            'error' => 'DIAGNOSTIC_MARKER',
+            'error_code' => 'partly_completed',
+            'deleted' => array_fill(0, 40, str_repeat('a', 500)),
+        ]));
+
+        $events = [];
+        $results = $service->executeConfirmedTools(
+            [['id' => 'call_1', 'name' => 'options', 'input' => ['action' => 'delete']]],
+            null,
+            function (string $event, array $data) use (&$events): void {
+                $events[] = [$event, $data['status'] ?? null, $data['message'] ?? null];
+            }
+        );
+
+        $result = $results['call_1'];
+        self::assertTrue($result['_truncated']);
+        self::assertSame('partly_completed', $result['error_code']);
+        self::assertStringStartsWith('This action stopped partway.', $result['error']);
+        self::assertContains(['tool_status', 'failed', $result['error']], $events);
+        self::assertStringNotContainsString('DIAGNOSTIC_MARKER', (string)json_encode($result));
     }
 
     #[Test]

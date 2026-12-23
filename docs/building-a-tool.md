@@ -109,7 +109,8 @@ Use Magento repositories and `SearchCriteriaBuilder`, never raw SQL, and inject
 
 In `execute()` or `findRefusal()`, choose a reason from
 [`MagoAssistant\Mago\Api\Tool\ToolError`](../Api/Tool/ToolError.php). For example, a tool that
-requires a store view can ask the merchant to choose one.
+requires a store view can ask the merchant to choose one. When a store view was given but is not
+one of the shop's, use `ToolError::UnknownStoreView`, so nobody sends the same code again.
 
 ```php
 use MagoAssistant\Mago\Api\Tool\ToolError;
@@ -123,6 +124,22 @@ The provider sees `{"error":"Choose a store view.","error_code":"missing_store_v
 For a missing SKU use `ToolError::MissingSku->result()`. Mago builds the message from the
 code and discards any accompanying text or fields. Keep `error` and `error_code` reserved
 for failures. A tool can also return just `['error_code' => 'missing_store_view']`.
+
+A write that stops partway uses `ToolError::PartlyCompleted`. It is the only reason that keeps the
+other fields of the result, so the merchant hears what was already done and what was not:
+
+```php
+return [
+    'error' => 'Deleting "24 MP" failed: ' . $diagnostic,
+    'error_code' => ToolError::PartlyCompleted->value,
+    'deleted' => ['8 MP', '12 MP'],
+    'not_deleted' => ['24 MP'],
+];
+```
+
+The fields go through your [field rules](#4-classify-every-returned-field) like those of a
+successful result, and the message gets the reference `error` is logged under. List names or ids
+and leave the reason in `error`. Return a plain failure when nothing was changed yet.
 
 A helper that cannot return a result throws `ToolErrorException` with the same reason, for
 example `throw new ToolErrorException(ToolError::InvalidPeriod)`.
@@ -185,7 +202,8 @@ How the privacy filter applies the map:
 - A scalar without a rule is stripped silently. When the assistant answers as if data is missing,
   check this map first.
 - Mago formats [failures](#reporting-a-failure) before applying field rules. A catch-all rule
-  cannot expose the diagnostic or turn a failed action into a success.
+  cannot expose the diagnostic or turn a failed action into a success. The rules do apply to the
+  fields of a partly completed write.
 - `admin_url` classified as `PUBLIC` is tokenised anyway, because it embeds the admin secret key.
   Left out of the map, it is stripped like any other field.
 - An explicit `STRIP` on a key drops the whole subtree under it.

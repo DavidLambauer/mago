@@ -211,7 +211,7 @@ final class MissingImagesActionTest extends TestCase
     public function anUnknownOrInactiveStoreViewIsAnError(): void
     {
         self::assertSame(
-            ToolError::MissingStoreView->result(),
+            ToolError::UnknownStoreView->result(),
             $this->action([])->execute(['action' => 'missing_images', 'store' => 'closed'], 1)
         );
         self::assertSame([], $this->calls);

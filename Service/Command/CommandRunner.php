@@ -289,7 +289,9 @@ class CommandRunner
         }
 
         // The reply is saved as assistant text and reaches the provider on the next turn.
-        return '**Error:** ' . $this->failures->format($refusal)['error'] . $alternatives;
+        $source = ToolFailureFormatter::sourceOf($toolCall['name'], $toolCall['input']);
+
+        return '**Error:** ' . $this->failures->format($refusal, $source)['error'] . $alternatives;
     }
 
     /**

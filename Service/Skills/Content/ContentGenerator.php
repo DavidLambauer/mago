@@ -75,7 +75,7 @@ class ContentGenerator implements ToolInterface
         $storeId = (int)($params['store_id'] ?? 0);
         if ($storeId !== 0 && !$this->scopeContext->hasStoreView($storeId)) {
             return [
-                'error_code' => ToolError::MissingStoreView->value,
+                'error_code' => ToolError::UnknownStoreView->value,
                 'error' => $this->scopeContext->getUnknownStoreViewError($storeId),
             ];
         }

@@ -202,6 +202,24 @@ final class ErrorReporterTest extends TestCase
         self::assertStringContainsString('[' . $reference . '] Failed to create page', $log[1]);
     }
 
+    /**
+     * The entry with the class, file and cause has to turn up under the reference the merchant gets
+     */
+    #[Test]
+    public function magentosOwnReasonKeepsTheReferenceItsExceptionIsLoggedUnder(): void
+    {
+        $reason = $this->reporter->reportToolFailure('url_rewrite_manager create', new AlreadyExistsException(
+            __('URL key for specified store already exists.')
+        ));
+
+        $reference = $this->reporter->logMessage('Tool Error', 'Failed to create URL rewrite: ' . $reason);
+
+        $log = $this->logger->getMessages();
+        self::assertCount(2, $log);
+        self::assertStringContainsString('[' . $reference . '] ' . AlreadyExistsException::class, $log[0]);
+        self::assertStringContainsString('[' . $reference . '] Failed to create URL rewrite', $log[1]);
+    }
+
     #[Test]
     public function aReferenceFromSomewhereElseIsNotReused(): void
     {
@@ -217,7 +235,10 @@ final class ErrorReporterTest extends TestCase
         $validation = new AlreadyExistsException(__('URL key for specified store already exists.'));
         $driver = new \RuntimeException("SQLSTATE[23000]: Duplicate entry 'jan@example.test' for key 'email'");
 
-        self::assertSame($validation->getMessage(), $this->reporter->reportToolFailure('Tool Error', $validation));
+        self::assertStringStartsWith(
+            $validation->getMessage() . ' Reference: ',
+            $this->reporter->reportToolFailure('Tool Error', $validation)
+        );
 
         $message = $this->reporter->reportToolFailure('Tool Error url_rewrite_manager', $driver);
         self::assertStringNotContainsString('SQLSTATE', $message);

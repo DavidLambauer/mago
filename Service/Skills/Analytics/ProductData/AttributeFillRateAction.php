@@ -217,7 +217,7 @@ class AttributeFillRateAction implements ExportableActionInterface
         $storeCode = trim((string)($params['store'] ?? ''));
         $store = $storeCode === '' ? null : ($this->activeStores->select($storeCode)[0] ?? null);
         if ($storeCode !== '' && $store === null) {
-            return ToolError::MissingStoreView;
+            return ToolError::UnknownStoreView;
         }
 
         $setInput = trim((string)($params['attribute_set'] ?? ''));

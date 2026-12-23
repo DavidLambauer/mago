@@ -250,8 +250,9 @@ actions; `mago:tool:verify` fails on a name that differs between two actions.
   nothing, or cannot be read as the type `as` names, is left out of the body: `as="int"` takes a
   whole number only (`5.7` and `abc` are left out, never rounded), and `as="list"` wraps a single
   value without splitting it on commas.
-- A step that fails stops the action. Earlier writes remain in effect. Check what changed
-  before retrying. Support can use the reference to look up the failed step in the local log.
+- A step that fails stops the action. Earlier writes remain in effect. The assistant gets their
+  step names in `completed_steps` and the step that stopped the action in `failed_step`, so name a
+  step after what it does. Support can use the reference to look up the reason in the local log.
 - The confirmation card lists what the model sent and, below it, the calls as they are sent: per
   step the method and the route with its values filled in, the store view, and for a `POST` or
   `PUT` the whole body, including every `<field value="...">` and manifest default. A step whose
@@ -308,7 +309,7 @@ an `error` string, with or without an `error_code`, stops the action as a failed
 The chat turns `_links` and `admin_url` in a result into links in its answer, so a route field with
 either name is always left out as well, at every depth: the links of a result come from the
 action's `<link>` and from nowhere else. `items`, `total_count`, `result`, `label` and `url` are what the tool
-adds to a result; a route field with one of those names is left out unless the manifest gives it a
+adds to a result, and `completed_steps` and `failed_step` when an action has several steps; a route field with one of those names is left out unless the manifest gives it a
 rule, and in a list the tool wraps, values without a field name (a list of bare strings) are left
 out unless `items` has a rule.
 

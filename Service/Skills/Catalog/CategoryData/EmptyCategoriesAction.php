@@ -105,7 +105,7 @@ class EmptyCategoriesAction implements ActionInterface
     {
         $stores = $this->activeStores->select(trim((string)($params['store'] ?? '')));
         if ($stores === null) {
-            return ToolError::MissingStoreView->result();
+            return ToolError::UnknownStoreView->result();
         }
 
         $limit = ResultLimit::fromParams($params, self::DEFAULT_LIMIT);

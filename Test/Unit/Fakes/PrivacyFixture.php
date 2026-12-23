@@ -22,7 +22,7 @@ final class PrivacyFixture
     {
         $logger = new ErrorLogger($log ?? new FakeLogger(), new Json());
 
-        return new ToolFailureFormatter(new ErrorReporter($logger, new PiiHeuristic()));
+        return new ToolFailureFormatter(new ErrorReporter($logger, new PiiHeuristic()), new FakeEncryptor());
     }
 
     public static function filter(?ConversationVault $vault = null, ?FakeLogger $log = null): PrivacyFilter

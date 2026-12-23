@@ -206,6 +206,95 @@ class PrivacyFilterTest extends TestCase
     }
 
     #[Test]
+    public function aPartlyCompletedWriteKeepsWhatItDidUnderTheFieldRules(): void
+    {
+        $log = new FakeLogger();
+        $classes = [
+            'deleted' => [PiiClass::PUBLIC],
+            'customer_id' => [PiiClass::TOKENISE, 'customer'],
+            'reviewer' => [PiiClass::STRIP],
+        ];
+
+        $result = PrivacyFixture::filter(log: $log)->filter($classes, [
+            'error' => 'DIAGNOSTIC_MARKER',
+            'error_code' => ToolError::PartlyCompleted->value,
+            'deleted' => ['8 MP', '12 MP'],
+            'customer_id' => 660,
+            'reviewer' => 'Jan',
+            'undeclared' => 'DIAGNOSTIC_MARKER',
+        ], 'layered_navigation delete_options');
+
+        self::assertSame(['error', 'error_code', 'deleted', 'customer_id'], array_keys($result));
+        self::assertSame(['8 MP', '12 MP'], $result['deleted']);
+        self::assertSame('mago://customer_1', $result['customer_id']);
+        self::assertSame(
+            1,
+            preg_match('/^This action stopped partway\..* Reference: ([0-9a-f]{8})$/', $result['error'], $matches)
+        );
+        self::assertCount(1, $log->getMessages());
+        self::assertStringContainsString('Tool Error layered_navigation delete_options', $log->getMessages()[0]);
+        self::assertStringContainsString('[' . $matches[1] . '] DIAGNOSTIC_MARKER', $log->getMessages()[0]);
+    }
+
+    #[Test]
+    public function aPartlyCompletedWriteIsReplayedAsStoredWithoutAnotherLogEntry(): void
+    {
+        $log = new FakeLogger();
+        $filter = PrivacyFixture::filter(log: $log);
+        $stored = (string)json_encode($filter->filter(self::WILDCARD_PUBLIC, [
+            'error' => 'DIAGNOSTIC_MARKER',
+            'error_code' => ToolError::PartlyCompleted->value,
+            'deleted' => ['8 MP'],
+            'rows' => [['sku' => 'ABC']],
+        ]));
+
+        self::assertSame($stored, $filter->storedResult($stored));
+        $error = json_decode($stored, true)['error'];
+        self::assertSame($error, $filter->storedStatus($error));
+        self::assertCount(1, $log->getMessages());
+
+        $damaged = json_decode($filter->storedResult((string)json_encode([
+            'error' => 'DIAGNOSTIC_MARKER',
+            'error_code' => ToolError::PartlyCompleted->value,
+            'rows' => [['error' => 'DIAGNOSTIC_MARKER']],
+        ])), true);
+        self::assertSame(ToolError::PartlyCompleted->result()['error'], $damaged['error']);
+        self::assertStringNotContainsString('DIAGNOSTIC_MARKER', (string)json_encode($damaged));
+    }
+
+    #[Test]
+    public function theVerifierReportsAnUndeclaredFieldOfAPartlyCompletedWrite(): void
+    {
+        $result = ['error' => 'x', 'error_code' => ToolError::PartlyCompleted->value, 'deleted' => ['8 MP'], 'left' => 2];
+        $classes = ['deleted' => [PiiClass::PUBLIC]];
+
+        self::assertSame(['left'], $this->filter()->findUndeclaredPaths($classes, $result));
+        self::assertSame([], $this->filter()->findUndeclaredPaths($classes, ['error' => 'x', 'left' => 2]));
+    }
+
+    /**
+     * A conversation from before the failure format is filtered again on every request
+     */
+    #[Test]
+    public function aLegacyFailureKeepsItsReferenceAcrossRequests(): void
+    {
+        $log = new FakeLogger();
+        $stored = (string)json_encode(['error' => 'DIAGNOSTIC_MARKER', 'detail' => 'DIAGNOSTIC_MARKER']);
+        $first = PrivacyFixture::filter(log: $log);
+        $result = $first->storedResult($stored);
+
+        self::assertSame(json_decode($result, true)['error'], $first->storedStatus('DIAGNOSTIC_MARKER'));
+        self::assertCount(1, $log->getMessages(), 'the result and its status line are one failure');
+        self::assertSame($result, PrivacyFixture::filter()->storedResult($stored));
+        self::assertNotSame($result, PrivacyFixture::filter()->storedResult('{"error":"Another failure"}'));
+        self::assertStringNotContainsString(
+            substr(hash('sha256', 'DIAGNOSTIC_MARKER'), 0, 8),
+            $result,
+            'an unkeyed hash would confirm a guess at the text'
+        );
+    }
+
+    #[Test]
     public function itKeepsTheErrorEnvelopeOfAToolThatDeclaresNothing(): void
     {
         $result = $this->filter()->filter([], ['error' => 'Tool blew up']);

@@ -104,7 +104,7 @@ class UncategorizedProductsAction implements ActionInterface
     {
         $stores = $this->activeStores->select(trim((string)($params['store'] ?? '')));
         if ($stores === null) {
-            return ToolError::MissingStoreView->result();
+            return ToolError::UnknownStoreView->result();
         }
 
         $onlyLive = filter_var($params['only_live'] ?? true, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE) ?? true;

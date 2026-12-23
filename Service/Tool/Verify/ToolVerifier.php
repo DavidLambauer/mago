@@ -12,6 +12,7 @@ use MagoAssistant\Mago\Api\Tool\OptInToolInterface;
 use MagoAssistant\Mago\Api\Tool\ToolInterface;
 use MagoAssistant\Mago\Api\Tool\ValidatingToolInterface;
 use MagoAssistant\Mago\Service\Acl\ToolAccess;
+use MagoAssistant\Mago\Service\Error\ToolFailureFormatter;
 use MagoAssistant\Mago\Service\Manifest\ManifestChecker;
 use MagoAssistant\Mago\Service\Manifest\ManifestTool;
 use MagoAssistant\Mago\Service\Privacy\PiiClass;
@@ -94,6 +95,7 @@ class ToolVerifier
      */
     public function run(ToolInterface $tool, array $params): ToolRun
     {
+        $source = ToolFailureFormatter::sourceOf($tool->getName(), $params);
         try {
             $classes = $tool->getFieldClassification($this->actionOf($params));
             $refusal = $tool instanceof ValidatingToolInterface && !$tool->isReadOnlyAction($params)
@@ -101,11 +103,11 @@ class ToolVerifier
                 : null;
             $result = $refusal ?? $tool->execute($params);
         } catch (\Throwable $e) {
-            $modelView = $this->privacyFilter->filter([], ['error' => $e]);
+            $modelView = $this->privacyFilter->filter([], ['error' => $e], $source);
 
             return new ToolRun(['error' => $e->getMessage()], $modelView, [$this->reportError($modelView['error'])]);
         }
-        $modelView = $this->privacyFilter->filter($classes, $result);
+        $modelView = $this->privacyFilter->filter($classes, $result, $source);
 
         return new ToolRun(
             $result,

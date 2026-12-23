@@ -37,11 +37,12 @@ class PrivacyFilter
     /**
      * @param array<string,array{0:string,1?:string}> $classes
      * @param array<string,mixed> $result
+     * @param string $source The tool and action the result is from, for the log entry of a failure
      * @return array<string,mixed>
      */
-    public function filter(array $classes, array $result): array
+    public function filter(array $classes, array $result, string $source = ''): array
     {
-        return $this->apply($result, $classes, null, true);
+        return $this->apply($result, $classes, null, true, $source);
     }
 
     public function storedResult(string $content): string
@@ -92,7 +93,7 @@ class PrivacyFilter
     private function collectUndeclared(array $node, array $classes, ?array $inherited, string $path): array
     {
         if ($this->failures->isFailure($node, $path === '')) {
-            return [];
+            $node = $this->failures->progressOf($node);
         }
         $found = [];
         foreach ($node as $key => $value) {
@@ -122,16 +123,19 @@ class PrivacyFilter
      * @param array<string,array{0:string,1?:string}> $classes
      * @param array{0:string,1?:string}|null $inherited Rule for numeric keys, from the enclosing key
      * @param bool $topLevel
+     * @param string $source
      * @return array<array-key,mixed>
      */
-    private function apply(array $node, array $classes, ?array $inherited, bool $topLevel): array
+    private function apply(array $node, array $classes, ?array $inherited, bool $topLevel, string $source): array
     {
-        // Even a wildcard-public tool cannot publish a diagnostic. A wildcard strip must
-        // still leave the action marked as failed.
-        if ($this->failures->isFailure($node, $topLevel)) {
-            return $this->failures->format($node);
-        }
         $out = [];
+        // Even a wildcard-public tool cannot publish a diagnostic. A wildcard strip must
+        // still leave the action marked as failed. What a partly completed write did goes on
+        // through the field rules like any other result.
+        if ($this->failures->isFailure($node, $topLevel)) {
+            $out = $this->failures->format($node, $source);
+            $node = $this->failures->progressOf($node);
+        }
         foreach ($node as $key => $value) {
             $keyStr = is_string($key) ? $key : null;
             $rule = $this->ruleFor($key, $classes, $inherited);
@@ -144,7 +148,7 @@ class PrivacyFilter
             }
 
             if (is_array($value)) {
-                $out[$key] = $this->apply($value, $classes, $keyStr !== null ? $rule : $inherited, false);
+                $out[$key] = $this->apply($value, $classes, $keyStr !== null ? $rule : $inherited, false, $source);
                 continue;
             }
 

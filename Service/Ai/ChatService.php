@@ -24,6 +24,7 @@ use MagoAssistant\Mago\Api\Config\RepositoryInterface as ConfigRepository;
 use MagoAssistant\Mago\Logger\DebugLogger;
 use MagoAssistant\Mago\Logger\ErrorLogger;
 use MagoAssistant\Mago\Service\Error\ErrorReporter;
+use MagoAssistant\Mago\Service\Error\ToolFailureFormatter;
 use MagoAssistant\Mago\Service\Form\PageContextHolder;
 use MagoAssistant\Mago\Service\Store\StoreScopeContext;
 use MagoAssistant\Mago\Service\Privacy\PrivacyService;
@@ -563,11 +564,16 @@ class ChatService implements ChatServiceInterface
                 if ($refusal !== null) {
                     $refusals[$toolCall['id']] = $this->privacyService->filterToolResult(
                         $tool->getFieldClassification((string)($input['action'] ?? '')),
-                        $refusal
+                        $refusal,
+                        ToolFailureFormatter::sourceOf($tool->getName(), $input)
                     );
                 }
             } catch (\Throwable $e) {
-                $refusals[$toolCall['id']] = $this->privacyService->filterToolResult([], ['error' => $e]);
+                $refusals[$toolCall['id']] = $this->privacyService->filterToolResult(
+                    [],
+                    ['error' => $e],
+                    ToolFailureFormatter::sourceOf($tool->getName(), $input)
+                );
             }
         }
 
@@ -1108,7 +1114,11 @@ class ChatService implements ChatServiceInterface
             }
             return $this->presentToolResult($tool, $input, $tool->execute($input), $classes);
         } catch (\Throwable $e) {
-            return $this->privacyService->filterToolResult([], ['error' => $e]);
+            return $this->privacyService->filterToolResult(
+                [],
+                ['error' => $e],
+                ToolFailureFormatter::sourceOf($tool->getName(), $input)
+            );
         }
     }
 
@@ -1137,7 +1147,11 @@ class ChatService implements ChatServiceInterface
             // entity id against the open form and stages the real values, so a token there makes
             // every form write fail the identity check.
             $directive = $this->clientDirectiveOf($result);
-            $result = $this->privacyService->filterToolResult($classes, $this->withoutClientDirective($result));
+            $result = $this->privacyService->filterToolResult(
+                $classes,
+                $this->withoutClientDirective($result),
+                ToolFailureFormatter::sourceOf($toolName, $input)
+            );
             // An entity a write just created or changed carries an edit link; hold it for the answer
             // that follows and take it out of what the model sees, so the panel shows the link
             // deterministically instead of relying on the model to copy the token into its prose.
@@ -1148,7 +1162,7 @@ class ChatService implements ChatServiceInterface
                 'field_count' => count($result),
             ]);
             $presented = isset($result['error'])
-                ? $result
+                ? $this->capFailure($result, $toolName)
                 : $this->capToolResult($this->withClientDirective($result, $directive), $toolName);
 
             return $presented;
@@ -1158,6 +1172,22 @@ class ChatService implements ChatServiceInterface
                 JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE
             ));
         }
+    }
+
+    /**
+     * Cap what a partly completed write lists. The error stays outside the cap, or a long list
+     * would turn the failure into a result that reads as done.
+     *
+     * @param array<string, mixed> $result
+     * @param string $toolName
+     * @return array<string, mixed>
+     */
+    private function capFailure(array $result, string $toolName): array
+    {
+        $error = array_intersect_key($result, ['error' => true, 'error_code' => true]);
+        $progress = array_diff_key($result, $error);
+
+        return $progress === [] ? $error : $error + $this->capToolResult($progress, $toolName);
     }
 
     /**

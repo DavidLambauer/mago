@@ -119,7 +119,7 @@ class SearchCategoriesAction implements ActionInterface
         }
         $stores = $this->activeStores->select(trim((string)($params['store'] ?? '')));
         if ($stores === null) {
-            return ToolError::MissingStoreView->result();
+            return ToolError::UnknownStoreView->result();
         }
 
         /** @var array<string, array<string, mixed>> $matches One row per category and per store view values */
