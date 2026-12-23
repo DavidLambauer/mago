@@ -228,6 +228,12 @@ On approval Mago counts only selected calls, using current limits and the live l
 If a count cannot be verified or exceeds its limit, no selected write runs. The admin receives
 an explanation and can narrow the request. Mago never splits the batch automatically.
 
+A call that its own action refuses, such as an unknown SKU or a link that already exists, does not
+stop the rest. In the panel and over REST the model gets the refusal as a tool result and can
+correct the call. When other writes in the same proposal can still run, the card shows the refused
+link change with its reason, and approving it asks again for the rest. A call above its per-call cap
+still counts towards the confirmation limit.
+
 After claiming the card, Mago checks the whole selection before starting any write (#436). This
 includes the outgoing requests shown by tools with a call preview. For `product_links`, the same
 plan supplies the caution lines and a server-side fingerprint of the operation, source and target

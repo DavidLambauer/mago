@@ -154,6 +154,30 @@ final class ProductLinkConfirmationTest extends TestCase
         ]];
     }
 
+    /** @return array<string, mixed> */
+    private function link(string $id, string $sku, string ...$linkedSkus): array
+    {
+        return ['id' => $id, 'name' => 'product_links', 'input' => [
+            'action' => 'add_links', 'skus' => [$sku], 'linked_skus' => $linkedSkus, 'link_type' => 'related',
+        ]];
+    }
+
+    /** @return array{0: array<string, mixed>, 1: array<string, list<array<string, mixed>>>} The reply and its events */
+    private function chat(ChatService $service): array
+    {
+        $events = [];
+        $reply = $service->processMessageStreaming(
+            [['role' => 'user', 'content' => 'Change the links']],
+            static function (string $event, array $data) use (&$events): void {
+                $events[$event][] = $data;
+            },
+            null,
+            self::ADMIN_ID
+        );
+
+        return [$reply, $events];
+    }
+
     private function catalogWithLinks(int $count): FakeProductLinkGateway
     {
         $catalog = (new FakeProductLinkGateway())->withProducts('A');
@@ -523,6 +547,140 @@ final class ProductLinkConfirmationTest extends TestCase
             self::assertSame([], $now->linkSummary());
             self::assertCount(1, $now->appliedChanges());
         }
+    }
+
+    #[Test]
+    public function chatLetsTheModelCorrectARefusedLinkChange(): void
+    {
+        $catalog = (new FakeProductLinkGateway())->withProducts('A', 'B');
+        $service = $this->withProductLinks($catalog);
+        $this->client->withTurn(['content' => '', 'tool_calls' => [$this->link('typo', 'QA-TYPO', 'B')]])
+            ->withTurn(['content' => '', 'tool_calls' => [$this->link('fixed', 'A', 'B')]]);
+        [$reply, $events] = $this->chat($service);
+
+        self::assertTrue($reply['pending_confirmation']);
+        self::assertSame(['fixed'], array_column($events['confirm'][0]['tools'], 'id'));
+        self::assertArrayNotHasKey('text', $events, 'The refusal is written for the model, not for the admin.');
+        $answers = array_column($this->client->getRequests()[1], 'content', 'tool_call_id');
+        self::assertStringContainsString('Unknown SKU: QA-TYPO', $answers['typo']);
+    }
+
+    #[Test]
+    public function restLetsTheModelCorrectARefusedLinkChange(): void
+    {
+        $catalog = (new FakeProductLinkGateway())->withProducts('A', 'B');
+        $this->client->withTurn(['content' => '', 'tool_calls' => [$this->link('typo', 'QA-TYPO', 'B')]])
+            ->withTurn(['content' => '', 'tool_calls' => [$this->link('fixed', 'A', 'B')]]);
+        $rest = $this->restChat($this->withProductLinks($catalog), new FakeConversationRepository());
+        $reply = (new Json())->unserialize($rest->sendMessage('Link B to QA-TYPO'));
+
+        self::assertTrue($reply['pending_confirmation']);
+        self::assertSame(['fixed'], array_column($reply['tool_calls'], 'id'));
+        $answers = array_column($this->client->getRequests()[1], 'content', 'tool_call_id');
+        self::assertStringContainsString('Unknown SKU: QA-TYPO', $answers['typo']);
+        self::assertSame([], $catalog->appliedChanges());
+    }
+
+    #[Test]
+    public function aRefusedLinkChangeKeepsTheOtherActionOnTheCard(): void
+    {
+        $catalog = (new FakeProductLinkGateway())->withProducts('A', 'B')->withLink('A', LinkType::Related, 'B', 1);
+        $this->propose([$this->codes('codes', 20), $this->link('exists', 'A', 'B')]);
+        $service = $this->withProductLinks($catalog);
+        [$reply, $events] = $this->chat($service);
+
+        self::assertTrue($reply['pending_confirmation']);
+        [$codes, $refused] = $events['confirm'][0]['tools'];
+        self::assertSame(['type' => 'coupon_codes', 'count' => 20, 'total' => 20, 'limit' => 100], $codes['bulk']);
+        self::assertStringContainsString('Nothing to add', $refused['impacts'][0]);
+        self::assertArrayNotHasKey('bulk', $refused);
+
+        $service->executeConfirmedTools($reply['tool_calls'], self::ADMIN_ID, null, ['codes']);
+        self::assertCount(1, $this->coupons->callsOf('POST'));
+    }
+
+    #[Test]
+    public function anActionThatNoLongerAppliesLeavesTheOthersOnANewCard(): void
+    {
+        $catalog = (new FakeProductLinkGateway())->withProducts('A', 'B', 'C')->withLink('B', LinkType::Related, 'C', 1);
+        $remove = $this->removeAll();
+        $remove['input']['skus'] = ['B'];
+        $before = $this->withProductLinks($catalog);
+        $card = $before->prepareToolConfirmation(
+            [$this->codes('codes', 20), $this->link('add', 'A', 'B', 'C'), $remove],
+            null,
+            self::ADMIN_ID
+        );
+        self::assertSame(3, $card['tool_calls'][2]['bulk']['total']);
+
+        $now = (new FakeProductLinkGateway())->withProducts('A', 'B', 'C');
+        $service = $this->withProductLinks($now);
+        try {
+            $service->executeConfirmedTools($card['tool_calls'], self::ADMIN_ID, static function (): void {
+                self::fail('A write started although one of the actions no longer applies.');
+            });
+            self::fail('The stale removal was accepted.');
+        } catch (ConfirmationChanged $change) {
+            self::assertStringContainsString('Nothing to remove', $change->getMessage());
+            self::assertStringContainsString('Review the updated proposal', $change->getMessage());
+            self::assertSame([], $now->appliedChanges());
+            self::assertSame([], $this->coupons->callsOf('POST'));
+            self::assertSame(['coupon_manager', 'product_links'], array_column($change->tools, 'name'));
+            self::assertSame(20, $change->tools[0]['bulk']['total']);
+            self::assertSame(2, $change->tools[1]['bulk']['total']);
+            $service->executeConfirmedTools($change->toolCalls, self::ADMIN_ID);
+            self::assertSame(['A -related-> B @1', 'A -related-> C @2'], $now->linkSummary());
+            self::assertCount(1, $this->coupons->callsOf('POST'));
+        }
+    }
+
+    /**
+     * A call above its own cap is refused by its action, but the request still asked for that many.
+     */
+    #[Test]
+    public function aCallAboveItsOwnCapStillCountsTowardsTheConfirmationLimit(): void
+    {
+        $service = $this->withProductLinks($this->catalogWithLinks(201));
+        $this->client->withTurn(['content' => '', 'tool_calls' => [$this->codes('codes', 60), $this->removeAll()]]);
+        [$links] = $this->chat($service);
+        self::assertFalse($links['pending_confirmation']);
+        self::assertStringContainsString('201 product link changes. The limit is 200', $links['content']);
+
+        $this->client->withTurn(['content' => '', 'tool_calls' => [$this->codes('a', 150), $this->codes('b', 10)]]);
+        [$codes] = $this->chat($service);
+        self::assertFalse($codes['pending_confirmation']);
+        self::assertStringContainsString('160 coupon codes. The limit is 100', $codes['content']);
+        self::assertCount(2, $this->client->getRequests());
+    }
+
+    #[Test]
+    public function aCallAboveItsOwnCapGoesBackToTheModelWhenTheMerchantAllowsMore(): void
+    {
+        $limits = [self::CODE_LIMIT => '500', self::LINK_LIMIT => '500'];
+        $service = $this->withProductLinks($this->catalogWithLinks(201), $limits);
+        $this->client->withTurn(['content' => '', 'tool_calls' => [$this->codes('codes', 101), $this->removeAll()]])
+            ->withTurn(['content' => 'Please narrow the request.', 'tool_calls' => []]);
+        [$reply] = $this->chat($service);
+
+        self::assertSame('Please narrow the request.', $reply['content']);
+        $answers = array_column($this->client->getRequests()[1], 'content', 'tool_call_id');
+        self::assertStringContainsString('at most 100 coupon codes', $answers['codes']);
+        self::assertStringContainsString('200 per call', $answers['remove']);
+    }
+
+    #[Test]
+    public function aCoveredActionWithAControlCharacterGoesBackToTheModel(): void
+    {
+        $broken = $this->codes('codes', 10);
+        $broken['input']['prefix'] = "SUMMER\u{0002}";
+        $this->client->withTurn(['content' => '', 'tool_calls' => [$broken]])
+            ->withTurn(['content' => 'Which prefix do you want?', 'tool_calls' => []]);
+        [$reply] = $this->chat($this->withProductLinks(new FakeProductLinkGateway()));
+
+        self::assertSame('Which prefix do you want?', $reply['content']);
+        $answers = array_column($this->client->getRequests()[1], 'content', 'tool_call_id');
+        self::assertStringContainsString('invisible control character', $answers['codes']);
+        self::assertSame([], $this->coupons->calls());
     }
 
     #[Test]

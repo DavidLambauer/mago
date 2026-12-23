@@ -36,9 +36,12 @@ final readonly class PlannedWrite
         return new self($fingerprint, $impacts, $apply, null, $changeCount);
     }
 
-    public static function refused(string $reason): self
+    /**
+     * @param int|null $changeCount Set when the count is known, so it still counts towards the confirmation limit
+     */
+    public static function refused(string $reason, ?int $changeCount = null): self
     {
-        return new self(null, [], static fn (): array => ['error' => $reason], $reason, null);
+        return new self(null, [], static fn (): array => ['error' => $reason], $reason, $changeCount);
     }
 
     /**

@@ -49,7 +49,7 @@ abstract class LinkWriteAction implements CautionedActionInterface, ValidatingAc
     {
         $plan = $this->plan(LinkRequest::fromParams($input));
         if ($plan->refusal() !== null) {
-            return PlannedWrite::refused($plan->refusal());
+            return PlannedWrite::refused($plan->refusal(), $plan->changeCount);
         }
 
         $changes = $plan->changes();
@@ -57,7 +57,7 @@ abstract class LinkWriteAction implements CautionedActionInterface, ValidatingAc
             $changes->fingerprint($this->getName()),
             $this->lines($plan),
             fn (): array => $this->apply($changes),
-            $changes->changeCount()
+            $plan->changeCount
         );
     }
 

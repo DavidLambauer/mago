@@ -181,11 +181,11 @@ class ChatService implements ChatServiceInterface
             // Denied write actions skip the confirm round-trip: they fall through to
             // executeTool(), which returns the denial as a tool result.
             try {
-                [, $plans, $counts] = $this->inspectWrites($response['tool_calls'], $adminUserId);
+                [$refusals, $plans, $counts] = $this->inspectWrites($response['tool_calls'], $adminUserId);
             } catch (ConfirmationChanged $change) {
-                return $this->refusedConfirmation($change);
+                return $this->refusedConfirmation($change->getMessage());
             }
-            $writes = $this->writesToConfirm($response['tool_calls'], [], $adminUserId);
+            $writes = $this->writesToConfirm($response['tool_calls'], $refusals, $adminUserId);
             if ($this->injectWriteInstructions($writes, $adminUserId, $messages, $instructedTools)) {
                 continue;
             }
@@ -213,7 +213,7 @@ class ChatService implements ChatServiceInterface
             ];
 
             foreach ($response['tool_calls'] as $toolCall) {
-                $result = $this->executeTool($toolCall, $adminUserId);
+                $result = $refusals[$toolCall['id']] ?? $this->executeTool($toolCall, $adminUserId);
                 $messages[] = [
                     'role' => 'tool',
                     'tool_call_id' => $toolCall['id'],
@@ -332,7 +332,7 @@ class ChatService implements ChatServiceInterface
                 if ($hasStreamedText) {
                     $onChunk('replace', []);
                 }
-                return $this->refusedConfirmation($change, $onChunk);
+                return $this->refusedConfirmation($change->getMessage(), $onChunk);
             }
 
             // Check for permitted write actions needing confirmation (denied ones are
@@ -464,9 +464,16 @@ class ChatService implements ChatServiceInterface
         ?int $adminUserId = null
     ): array {
         try {
-            [, $plans, $counts] = $this->inspectWrites($toolCalls, $adminUserId);
+            [$refusals, $plans, $counts] = $this->inspectWrites($toolCalls, $adminUserId);
         } catch (ConfirmationChanged $change) {
-            return $this->refusedConfirmation($change, $onChunk);
+            return $this->refusedConfirmation($change->getMessage(), $onChunk);
+        }
+        if ($refusals !== []) {
+            // No model turn here to correct the call
+            return $this->refusedConfirmation(
+                implode(' ', array_column($refusals, 'error')) . ' Nothing was saved.',
+                $onChunk
+            );
         }
         [$confirmTools, $describedCalls] = $this->describedConfirmationCalls($toolCalls, $adminUserId, $plans, $counts);
         if ($onChunk !== null) {
@@ -481,14 +488,13 @@ class ChatService implements ChatServiceInterface
     }
 
     /**
-     * End this turn directly. Returning the limit as a tool result would let the model
+     * End this turn directly. Returning an exceeded limit as a tool result would let the model
      * retry a smaller part of the batch without the admin narrowing the request.
      *
      * @return array{content:string,tool_calls:array{},pending_confirmation:false}
      */
-    private function refusedConfirmation(ConfirmationChanged $change, ?callable $onChunk = null): array
+    private function refusedConfirmation(string $message, ?callable $onChunk = null): array
     {
-        $message = $change->getMessage();
         if ($onChunk !== null) {
             $onChunk('text', $this->displayDelta($message));
         }
@@ -537,7 +543,7 @@ class ChatService implements ChatServiceInterface
             $plan = $plans[$index] ?? null;
             $risk = $plan === null
                 ? $this->describeRisk($t, $shownInput, $adminUserId)
-                : ['caution' => true, 'impacts' => $plan->impacts];
+                : ['caution' => true, 'impacts' => $plan->refusal === null ? $plan->impacts : [$plan->refusal]];
             $details = [
                 'id' => (string)($tc['id'] ?? ''),
                 'name' => $tc['name'],
@@ -596,9 +602,12 @@ class ChatService implements ChatServiceInterface
 
     /**
      * Run the same batch check before a card and again on the selected calls. Keep the plans
-     * for the preview or save. Only streaming returns ordinary action refusals to the model.
+     * for the preview or save. A call its own action refuses is returned as a refusal, so the
+     * caller can answer that call and keep the others. Only a count that is unknown or over the
+     * limit stops the whole batch. Writes without a limit are validated here only while streaming.
      *
      * @param array<int,array<string,mixed>> $toolCalls
+     * @throws ConfirmationChanged
      * @return array{array<string,array<string,mixed>>, array<int, PlannedWrite>, array<int, array<string,int|string>>}
      */
     private function inspectWrites(array $toolCalls, ?int $adminUserId, bool $streaming = false): array
@@ -606,6 +615,7 @@ class ChatService implements ChatServiceInterface
         $refusals = [];
         $plans = [];
         $counts = [];
+        $refusedCounts = [];
         foreach ($toolCalls as $index => $toolCall) {
             $tool = $this->toolRegistry->getTool($toolCall['name'], $adminUserId);
             if (!$tool || $tool->isReadOnlyAction($toolCall['input'] ?? [])) {
@@ -620,17 +630,20 @@ class ChatService implements ChatServiceInterface
             $controlCharacter = $this->toolCallGate->findControlCharacter($input);
             $input = $this->privacyService->rehydrateArguments($input);
             $type = $this->confirmationLimits->operation($tool->getName(), $input);
-            if ($type !== null && $controlCharacter !== null) {
-                throw new ConfirmationChanged('A bulk action contains an invisible control character. Nothing was saved.');
-            }
-            if ($streaming && $controlCharacter !== null) {
+            if ($controlCharacter !== null && ($streaming || $type !== null)) {
                 $refusals[$toolCall['id']] = $this->toolCallGate->controlCharacterRefusal($controlCharacter);
                 continue;
             }
             $plan = $this->planWrite($tool, $input);
             if ($plan?->refusal !== null) {
-                $reason = $this->privacyService->scrubText($this->privacyService->concealText($plan->refusal));
-                throw new ConfirmationChanged($reason . ' Nothing was saved.');
+                $plans[$index] = $plan;
+                $refusals[$toolCall['id']] = [
+                    'error' => $this->privacyService->scrubText($this->privacyService->concealText($plan->refusal)),
+                ];
+                if ($type !== null && $plan->changeCount !== null) {
+                    $refusedCounts[$index] = $this->confirmationLimits->measure($type, $input, $plan);
+                }
+                continue;
             }
             if ($type !== null) {
                 $counts[$index] = $this->confirmationLimits->measure($type, $input, $plan);
@@ -644,7 +657,9 @@ class ChatService implements ChatServiceInterface
             if ($type !== null && $tool instanceof ValidatingToolInterface) {
                 $refusal = $tool->findRefusal($input);
                 if ($refusal !== null) {
-                    throw new ConfirmationChanged($refusal['error'] . ' Nothing was saved.');
+                    $refusals[$toolCall['id']] = $refusal;
+                    $refusedCounts[$index] = $counts[$index];
+                    unset($counts[$index]);
                 }
                 continue;
             }
@@ -661,6 +676,11 @@ class ChatService implements ChatServiceInterface
             if ($refusal !== null) {
                 $refusals[$toolCall['id']] = $refusal;
             }
+        }
+
+        if ($refusedCounts !== []) {
+            // A refused call never runs, but the request still asked for that many
+            $this->confirmationLimits->check($counts + $refusedCounts);
         }
 
         return [$refusals, $plans, $this->confirmationLimits->check($counts)];
@@ -864,10 +884,17 @@ class ChatService implements ChatServiceInterface
      */
     private function verifiedPlans(array $selected, ?int $adminUserId): array
     {
-        [, $plans, $counts] = $this->inspectWrites($selected, $adminUserId);
+        [$refusals, $plans, $counts] = $this->inspectWrites($selected, $adminUserId);
         $reason = null;
         $unverified = 'The proposed changes could not be verified. Nothing was saved. Ask Mago to check again.';
         foreach ($selected as $index => $call) {
+            $refusal = $refusals[$call['id'] ?? ''] ?? null;
+            if ($refusal !== null) {
+                // This one no longer applies; the others go on a new card
+                $reason = (string)$refusal['error'];
+                unset($selected[$index]);
+                continue;
+            }
             if (!isset($call['calls']) && !isset($call['write_fingerprint']) && !isset($plans[$index])) {
                 continue;
             }
