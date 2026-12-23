@@ -52,6 +52,31 @@ final class LinkPlannerTest extends TestCase
     }
 
     #[Test]
+    public function itPlansOnTheLinksThatEarlierChangesOfTheSameTypeLeave(): void
+    {
+        $gateway = (new FakeProductLinkGateway())->withProducts('CAM-1', 'CAM-2', 'LENS', 'MOUNT', 'STRAP')
+            ->withLink('CAM-1', LinkType::Related, 'MOUNT', 1)
+            ->withLink('CAM-1', LinkType::Related, 'STRAP', 2);
+        $planner = (new LinkPlanner($gateway))->after(
+            new LinkChangeSet(LinkType::Related, [], [new ProductLink('CAM-1', LinkType::Related, 'MOUNT', 1)]),
+            new LinkChangeSet(LinkType::Related, [
+                new ProductLink('CAM-1', LinkType::Related, 'LENS', 1),
+                new ProductLink('CAM-2', LinkType::Related, 'LENS', 1),
+            ]),
+            new LinkChangeSet(LinkType::Crosssell, [new ProductLink('CAM-1', LinkType::Crosssell, 'MOUNT', 9)])
+        );
+
+        $added = $planner->planAdditions($this->request([
+            'skus' => ['cam-1'], 'linked_skus' => ['LENS', 'MOUNT'], 'link_type' => 'related',
+        ]))->changes();
+        $removed = $planner->planRemovals($this->request(['skus' => ['CAM-1'], 'link_type' => 'related']))->changes();
+
+        self::assertSame(['CAM-1 -related-> MOUNT @3'], $this->describe($added->saves));
+        self::assertSame(['CAM-1 -related-> LENS @1'], $this->describe($added->skipped));
+        self::assertSame(['CAM-1 -related-> LENS @1', 'CAM-1 -related-> STRAP @2'], $this->describe($removed->deletes));
+    }
+
+    #[Test]
     public function itSkipsALinkThatAlreadyExistsSoItKeepsItsPosition(): void
     {
         $gateway = (new FakeProductLinkGateway())->withProducts('CAM-1', 'LENS', 'MOUNT')

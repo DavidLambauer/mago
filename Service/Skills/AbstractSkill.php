@@ -156,7 +156,7 @@ abstract class AbstractSkill implements
         return $action->execute($params, (int)($params['_admin_user_id'] ?? 0));
     }
 
-    public function planWrite(array $input): ?PlannedWrite
+    public function planWrite(array $input, array $earlier = []): ?PlannedWrite
     {
         $action = $this->actions[$input['action'] ?? ''] ?? null;
         if (!$action instanceof WritePlannerInterface) {
@@ -164,7 +164,7 @@ abstract class AbstractSkill implements
         }
 
         return $this->isAllowed($input, $action)
-            ? $action->planWrite($input)
+            ? $action->planWrite($input, $earlier)
             : PlannedWrite::refused('You do not have permission to access this data');
     }
 

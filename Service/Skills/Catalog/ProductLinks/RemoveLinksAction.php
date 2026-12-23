@@ -64,9 +64,9 @@ class RemoveLinksAction extends LinkWriteAction
         return 'Say how many links were removed from how many products, and name the ones that were not linked.';
     }
 
-    protected function plan(LinkRequest $request): LinkPlan
+    protected function plan(LinkRequest $request, LinkPlanner $planner): LinkPlan
     {
-        return $this->planner->planRemovals($request);
+        return $planner->planRemovals($request);
     }
 
     protected function lines(LinkPlan $plan): array

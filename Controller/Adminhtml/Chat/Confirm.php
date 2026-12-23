@@ -127,7 +127,10 @@ class Confirm extends Action implements HttpPostActionInterface
                 );
             } catch (ConfirmationChanged $change) {
                 $reply = $this->confirmationClaim->retireChanged($confirmRequest, $adminUserId, $message, $change);
-                $this->sendSse('text', ['text' => $change->getMessage()]);
+                $this->sendSse(
+                    'text',
+                    ['text' => $change->getMessage()] + ($change->tokens === [] ? [] : ['tokens' => $change->tokens])
+                );
                 if ($change->tools !== []) {
                     $this->sendHeldConfirm(['tools' => $change->tools], $reply['message_id'], $conversationId);
                 }

@@ -22,22 +22,24 @@ final readonly class PlannedWrite
         public ?string $fingerprint,
         public array $impacts,
         private Closure $apply,
-        public ?string $refusal
+        public ?string $refusal,
+        public ?object $changes
     ) {
     }
 
     /**
      * @param list<string> $impacts
      * @param Closure(): array<string, mixed> $apply
+     * @param object|null $changes What it writes, for the planner of a later write in the same confirmation
      */
-    public static function ready(string $fingerprint, array $impacts, Closure $apply): self
+    public static function ready(string $fingerprint, array $impacts, Closure $apply, ?object $changes = null): self
     {
-        return new self($fingerprint, $impacts, $apply, null);
+        return new self($fingerprint, $impacts, $apply, null, $changes);
     }
 
     public static function refused(string $reason): self
     {
-        return new self(null, [], static fn (): array => ['error' => $reason], $reason);
+        return new self(null, [], static fn (): array => ['error' => $reason], $reason, null);
     }
 
     /**

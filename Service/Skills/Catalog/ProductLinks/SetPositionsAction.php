@@ -56,9 +56,9 @@ class SetPositionsAction extends LinkWriteAction
         return '';
     }
 
-    protected function plan(LinkRequest $request): LinkPlan
+    protected function plan(LinkRequest $request, LinkPlanner $planner): LinkPlan
     {
-        return $this->planner->planPositions($request);
+        return $planner->planPositions($request);
     }
 
     protected function lines(LinkPlan $plan): array

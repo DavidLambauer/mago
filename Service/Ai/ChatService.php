@@ -488,7 +488,10 @@ class ChatService implements ChatServiceInterface
             $shownInput = $this->privacyService->rehydrateArguments(
                 $this->inputForAction($t, $tc['input'] ?? [])
             );
-            $plan = $plans[$index] ?? ($t instanceof WritePlannerInterface ? $t->planWrite($shownInput) : null);
+            $plan = $plans[$index] ?? $this->planWrite($t, $shownInput, $plans);
+            if ($plan !== null) {
+                $plans[$index] = $plan;
+            }
             $risk = $plan === null
                 ? $this->describeRisk($t, $shownInput, $adminUserId)
                 : ['caution' => true, 'impacts' => $plan->refusal === null ? $plan->impacts : [$plan->refusal]];
@@ -572,7 +575,7 @@ class ChatService implements ChatServiceInterface
                 $refusals[$toolCall['id']] = $this->toolCallGate->controlCharacterRefusal($controlCharacter);
                 continue;
             }
-            $plan = $this->planWrite($tool, $input);
+            $plan = $this->planWrite($tool, $input, $plans);
             if ($plan !== null) {
                 $plans[$index] = $plan;
                 if ($plan->refusal !== null) {
@@ -597,11 +600,12 @@ class ChatService implements ChatServiceInterface
 
     /**
      * @param array<string, mixed> $input
+     * @param array<int, PlannedWrite> $earlier The writes that run before this one
      */
-    private function planWrite(ToolInterface $tool, array $input): ?PlannedWrite
+    private function planWrite(ToolInterface $tool, array $input, array $earlier): ?PlannedWrite
     {
         return $tool instanceof WritePlannerInterface
-            ? $tool->planWrite($this->privacyService->rehydrateArguments($input))
+            ? $tool->planWrite($this->privacyService->rehydrateArguments($input), $earlier)
             : null;
     }
 
@@ -813,7 +817,7 @@ class ChatService implements ChatServiceInterface
             }
 
             try {
-                $plan = $this->planWrite($tool, $input);
+                $plan = $this->planWrite($tool, $input, $plans);
             } catch (\Throwable $e) {
                 $this->errorReporter->log('Verify write ' . $call['name'], $e);
                 throw new ConfirmationChanged($unverified);
@@ -832,7 +836,7 @@ class ChatService implements ChatServiceInterface
             $plans[$index] = $plan;
             if ($plan->fingerprint !== ($call['write_fingerprint'] ?? null)) {
                 $reason ??= isset($call['write_fingerprint'])
-                    ? 'The affected product links or their positions changed since the preview.'
+                    ? 'The affected product links or their positions differ from the preview.'
                     : 'The original preview could not be verified.';
             }
         }
@@ -868,12 +872,9 @@ class ChatService implements ChatServiceInterface
             }
         }
         [$tools, $calls] = $this->describedConfirmationCalls($next, $adminUserId, $plans);
+        $message = $reason . ' Nothing was saved.' . ($calls === [] ? '' : ' Review the updated proposal.');
 
-        return new ConfirmationChanged(
-            $reason . ' Nothing was saved.' . ($calls === [] ? '' : ' Review the updated proposal.'),
-            $tools,
-            $calls
-        );
+        return new ConfirmationChanged($message, $tools, $calls, $this->privacyService->tokenValues($message));
     }
 
     /**

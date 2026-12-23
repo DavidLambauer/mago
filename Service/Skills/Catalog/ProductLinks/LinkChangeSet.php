@@ -37,6 +37,39 @@ final readonly class LinkChangeSet
     }
 
     /**
+     * The links of the given type from the given products once these changes are written, per
+     * product by position like the gateway returns them
+     *
+     * @param list<ProductLink> $links Their links before
+     * @param list<string> $productSkus
+     * @return list<ProductLink>
+     */
+    public function appliedTo(array $links, array $productSkus, LinkType $type): array
+    {
+        if ($type !== $this->type) {
+            return $links;
+        }
+
+        $order = array_flip(array_map(CatalogProducts::key(...), $productSkus));
+        $after = [];
+        foreach ([...$links, ...$this->saves] as $link) {
+            if (isset($order[CatalogProducts::key($link->productSku)])) {
+                $after[$link->pairKey()] = $link;
+            }
+        }
+        foreach ($this->deletes as $link) {
+            unset($after[$link->pairKey()]);
+        }
+        usort($after, static fn (ProductLink $a, ProductLink $b): int => [
+            $order[CatalogProducts::key($a->productSku)], $a->position,
+        ] <=> [
+            $order[CatalogProducts::key($b->productSku)], $b->position,
+        ]);
+
+        return $after;
+    }
+
+    /**
      * Compare the actual writes, independent of fetch order, display labels and skipped pairs.
      * Encode each tuple before sorting so even numeric or delimiter-containing SKUs stay distinct.
      */

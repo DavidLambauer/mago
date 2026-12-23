@@ -277,6 +277,10 @@ class ChatManagement implements ChatManagementInterface
                 );
             } catch (ConfirmationChanged $change) {
                 $reply = $this->confirmationClaim->retireChanged($request, $adminUserId, $message, $change);
+                foreach ($reply['tool_results'] as $id => $result) {
+                    $reply['tool_results'][$id]['reason'] = $this->privacyService->displayText($result['reason']);
+                }
+
                 return $this->toJson([
                     'success' => false,
                     'conversation_id' => $conversationId,

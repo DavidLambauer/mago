@@ -14,13 +14,13 @@ use MagoAssistant\Mago\Service\Tool\WritePlannerInterface;
 abstract class LinkWriteAction implements CautionedActionInterface, ValidatingActionInterface, WritePlannerInterface
 {
     public function __construct(
-        protected readonly LinkPlanner $planner,
+        private readonly LinkPlanner $planner,
         private readonly ProductLinkGatewayInterface $gateway,
         protected readonly ChangeLines $changeLines
     ) {
     }
 
-    abstract protected function plan(LinkRequest $request): LinkPlan;
+    abstract protected function plan(LinkRequest $request, LinkPlanner $planner): LinkPlan;
 
     /** @return list<string> */
     abstract protected function lines(LinkPlan $plan): array;
@@ -30,7 +30,7 @@ abstract class LinkWriteAction implements CautionedActionInterface, ValidatingAc
 
     public function findRefusal(array $params): ?array
     {
-        $refusal = $this->plan(LinkRequest::fromParams($params))->refusal();
+        $refusal = $this->plan(LinkRequest::fromParams($params), $this->planner)->refusal();
 
         return $refusal === null ? null : ['error' => $refusal];
     }
@@ -45,9 +45,9 @@ abstract class LinkWriteAction implements CautionedActionInterface, ValidatingAc
         return $this->planWrite($params)->execute();
     }
 
-    public function planWrite(array $input): PlannedWrite
+    public function planWrite(array $input, array $earlier = []): PlannedWrite
     {
-        $plan = $this->plan(LinkRequest::fromParams($input));
+        $plan = $this->plan(LinkRequest::fromParams($input), $this->planner->after(...$this->linkChanges($earlier)));
         if ($plan->refusal() !== null) {
             return PlannedWrite::refused($plan->refusal());
         }
@@ -56,8 +56,21 @@ abstract class LinkWriteAction implements CautionedActionInterface, ValidatingAc
         return PlannedWrite::ready(
             $changes->fingerprint($this->getName()),
             $this->lines($plan),
-            fn (): array => $this->apply($changes)
+            fn (): array => $this->apply($changes),
+            $changes
         );
+    }
+
+    /**
+     * @param array<int, PlannedWrite> $writes
+     * @return list<LinkChangeSet>
+     */
+    private function linkChanges(array $writes): array
+    {
+        return array_values(array_filter(
+            array_map(static fn (PlannedWrite $write): ?object => $write->changes, $writes),
+            static fn (?object $changes): bool => $changes instanceof LinkChangeSet
+        ));
     }
 
     /** @return array<string, mixed> */

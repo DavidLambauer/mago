@@ -220,6 +220,11 @@ plan supplies the caution lines and a server-side fingerprint of the operation, 
 SKUs, link type and position. A product name change leaves the fingerprint alone. Approval runs
 the exact changes that passed the comparison against the live catalog.
 
+Link writes on one card are planned in the order they run, each on the links the ones before it
+leave: two additions to one product get consecutive positions, and a link removed first can be
+added back. Unticking an earlier write can therefore move a later one, which then needs fresh
+approval.
+
 If a plan changed, both the panel and REST retire the original proposal and ask again for the
 selected writes that still apply. The REST response has `success: false`. When
 `pending_confirmation` is true, show `tool_calls_display` and use the new `message_id` and call

@@ -60,9 +60,9 @@ class AddLinksAction extends LinkWriteAction
         return 'Say how many links were added to how many products, and name the ones that were already linked.';
     }
 
-    protected function plan(LinkRequest $request): LinkPlan
+    protected function plan(LinkRequest $request, LinkPlanner $planner): LinkPlan
     {
-        return $this->planner->planAdditions($request);
+        return $planner->planAdditions($request);
     }
 
     protected function lines(LinkPlan $plan): array
