@@ -304,8 +304,9 @@ answered that way is left out unless the manifest gives `result` a rule, and so 
 
 **Reserved field names.** `error` is the tool's own error message and `client_directive` is how a
 built-in tool steers the admin's browser: a route field with either name is always left out of a
-result, and a response that is nothing but an `error` text is read as a failed
-call. Do not offer a route that answers that way with text someone outside the store wrote. The chat turns `_links` and `admin_url` in a result into links in its answer, so a route field with
+result. A response containing only an `error` string stops the action before the next step. The
+client discards the string and returns a generic failure with a log reference.
+The chat turns `_links` and `admin_url` in a result into links in its answer, so a route field with
 either name is always left out as well, at every depth: the links of a result come from the
 action's `<link>` and from nowhere else. `items`, `total_count`, `result`, `label` and `url` are what the tool
 adds to a result; a route field with one of those names is left out unless the manifest gives it a
@@ -350,8 +351,8 @@ Three things to weigh yourself:
   descriptions to the model. Make it `public` only when the merchant controls where it comes from.
 - **Text written by staff** is treated as trusted. If staff paste customer text into it (an order
   note quoting an e-mail), it is customer text.
-- **Error messages of your routes** reach the model as text whatever the field rules say, so that
-  a failure can be explained. Do not quote stored customer text in them.
+- **Error messages of your routes** can appear in the store's local logs. Keep customer text out of
+  them. The model receives a fixed explanation or a generic failure with a log reference.
 
 And three ways to break the rule without meaning to:
 

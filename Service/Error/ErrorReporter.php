@@ -60,6 +60,9 @@ class ErrorReporter
         ImageAttachmentException::class,
     ];
 
+    /** @var array<string,string> Fixed failure messages issued since the previous tool result */
+    private array $referenceMessages = [];
+
     public function __construct(
         private readonly ErrorLogger $errorLogger,
         private readonly PiiHeuristic $piiHeuristic
@@ -144,7 +147,38 @@ class ErrorReporter
 
         return $this->isMagentoReason($exception)
             ? $exception->getMessage()
-            : (string)__('The tool failed unexpectedly. Reference: %1 (see var/log/mago-error.log).', $reference);
+            : $this->rememberReference((string)__(
+                'The tool failed unexpectedly. Reference: %1 (see var/log/mago-error.log).',
+                $reference
+            ));
+    }
+
+    public function reportRouteFailure(\Throwable $exception): string
+    {
+        $reference = $this->log('Internal API', $exception);
+
+        return $this->rememberReference('The store could not complete the request. Reference: ' . $reference);
+    }
+
+    /**
+     * Leave references intact when concealing short arguments. A single-digit id can also occur
+     * inside a reference. Only protect messages we issued, never a lookalike supplied by a tool.
+     *
+     * @return array<string,string>
+     */
+    public function takeReferenceMessages(): array
+    {
+        $messages = $this->referenceMessages;
+        $this->referenceMessages = [];
+
+        return $messages;
+    }
+
+    private function rememberReference(string $message): string
+    {
+        $this->referenceMessages[$message] = $message;
+
+        return $message;
     }
 
     /**

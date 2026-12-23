@@ -1422,26 +1422,40 @@ define([
     // interactions are wired here once, for built-in and registered widgets alike:
     // data-mago-send sends its value as the next message, data-mago-focus moves the
     // focus to the input, and a value prompt (S10) sends the value the admin typed.
-    function askFromWidget(text) {
+    // shownText is what the admin's bubble shows: the widget's own label with names filled in,
+    // while text, still holding privacy tokens, is what goes to the server.
+    function askFromWidget(text, shownText) {
         if (!text || busy) return;
         input.value = text;
         input.dispatchEvent(new Event('input'));
-        send();
+        send({shownText: shownText});
     }
 
     // W22: an empty required field is pointed at instead of sent; a sent form locks, so the same
     // answer cannot go out twice.
+    var formErrorSeq = 0;
+
     function submitForm(form) {
         if (!form || busy || form.classList.contains('is-sent')) return;
         var answer = UI.formAnswer(form);
         Array.prototype.forEach.call(form.querySelectorAll('.mago-form-input'), function(field) {
             field.removeAttribute('aria-invalid');
+            field.removeAttribute('aria-describedby');
             field.parentNode.classList.remove('is-invalid');
+        });
+        Array.prototype.forEach.call(form.querySelectorAll('.mago-form-error'), function(message) {
+            message.parentNode.removeChild(message);
         });
         if (answer.missing.length) {
             answer.missing.forEach(function(field) {
                 field.setAttribute('aria-invalid', 'true');
                 field.parentNode.classList.add('is-invalid');
+                var message = UI.el('span', 'mago-form-error', t('%1 is required', field.getAttribute('data-mago-form-key')));
+                message.id = 'mago-form-error-' + (++formErrorSeq);
+                message.setAttribute('role', 'alert');
+                field.setAttribute('aria-describedby', message.id);
+                var row = field.closest('.mago-form-row');
+                row.parentNode.insertBefore(message, row.nextSibling);
             });
             answer.missing[0].focus();
             return;
@@ -1472,7 +1486,10 @@ define([
         var sendEl = e.target.closest('[' + UI.sendAttr + ']');
         if (sendEl && scope.contains(sendEl)) {
             e.preventDefault();
-            askFromWidget(sendEl.getAttribute(UI.sendAttr).trim());
+            askFromWidget(
+                sendEl.getAttribute(UI.sendAttr).trim(),
+                sendEl.textContent.replace(/\s+/g, ' ').trim()
+            );
             return;
         }
         // Chips a value prompt draws carry no send value; they still ask their label
@@ -1850,7 +1867,7 @@ define([
         updatePrivacyHint('');
         setBusy(true);
         supersedeOpenCards();
-        addTextMsg('user', text, attachments);
+        addTextMsg('user', (sendOptions && sendOptions.shownText) || text, attachments);
 
         var msg = null;
         var content = null;
