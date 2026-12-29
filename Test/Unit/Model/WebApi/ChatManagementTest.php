@@ -82,6 +82,8 @@ final class ChatManagementTest extends TestCase
                 'id' => 'call_9',
                 'name' => 'notes',
                 'input' => ['to' => $email],
+                'status_message' => 'Sending to ' . $email,
+                'write_fingerprint' => 'server-only',
                 'calls' => [['method' => 'POST', 'path' => '/V1/notes', 'body' => ['note' => ['to' => $email]]]],
             ]],
         ];
@@ -91,6 +93,10 @@ final class ChatManagementTest extends TestCase
         self::assertSame('jan@example.com', $answer['tool_calls_display'][0]['input']['to']);
         self::assertSame('jan@example.com', $answer['tool_calls_display'][0]['calls'][0]['body']['note']['to']);
         self::assertSame($email, $answer['tool_calls'][0]['calls'][0]['body']['note']['to']);
+        self::assertSame('Sending to jan@example.com', $answer['tool_calls_display'][0]['status_message']);
+        self::assertSame('Sending to ' . $email, $answer['tool_calls'][0]['status_message']);
+        self::assertArrayNotHasKey('write_fingerprint', $answer['tool_calls'][0]);
+        self::assertArrayNotHasKey('write_fingerprint', $answer['tool_calls_display'][0]);
     }
 
     #[Test]
@@ -309,6 +315,27 @@ final class ChatManagementTest extends TestCase
             $toolCalls[0]['impacts']
         );
         self::assertSame($token, $toolCalls[0]['input']['order_number']);
+    }
+
+    #[Test]
+    public function getConversationRehydratesTheStatusLineOfAStoredCall(): void
+    {
+        $token = $this->vault->tokenise('000000549', 'order');
+        $this->repository->addMessage($this->conversationId, 'assistant', '', [[
+            'id' => 'call_6',
+            'name' => 'order_manager',
+            'input' => ['action' => 'get_document', 'document_number' => $token],
+            'status' => 'done',
+            'status_message' => 'Looking up order ' . $token . '...',
+            'status_done_message' => 'Looked up order ' . $token,
+        ]], true);
+
+        $toolCalls = $this->pendingToolCallsOf($this->decode(
+            $this->chatManagement->getConversation($this->conversationId)
+        ));
+
+        self::assertSame('Looked up order 000000549', $toolCalls[0]['status_done_message']);
+        self::assertSame($token, $toolCalls[0]['input']['document_number']);
     }
 
     /**

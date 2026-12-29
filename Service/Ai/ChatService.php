@@ -364,7 +364,7 @@ class ChatService implements ChatServiceInterface
                     $toolCall['input'] ?? []
                 );
                 if ($reportStatus) {
-                    $onChunk('tool_status', [
+                    $this->reportToolStatus($onChunk, [
                         'name' => $toolCall['name'],
                         'tool_call_id' => $toolCall['id'],
                         'status' => 'running',
@@ -386,7 +386,7 @@ class ChatService implements ChatServiceInterface
                 );
 
                 if ($reportStatus) {
-                    $onChunk('tool_status', $status);
+                    $this->reportToolStatus($onChunk, $status);
                 }
 
                 $allToolCalls[] = $reportStatus
@@ -1020,6 +1020,9 @@ class ChatService implements ChatServiceInterface
     }
 
     /**
+     * A status line quotes the arguments the model sent, so it can hold privacy tokens. It goes out
+     * with them, the way it is stored, plus the value behind each one for the panel to show as text.
+     *
      * @param array<string, mixed> $status
      */
     private function reportToolStatus(?callable $onChunk, array $status): void
@@ -1028,7 +1031,12 @@ class ChatService implements ChatServiceInterface
             return;
         }
 
-        $onChunk('tool_status', $status);
+        $tokens = $this->privacyService->tokenValues(implode("\n", array_filter(
+            [$status['message'] ?? null, $status['done_message'] ?? null],
+            'is_string'
+        )));
+
+        $onChunk('tool_status', $tokens === [] ? $status : $status + ['tokens' => $tokens]);
     }
 
     /**
