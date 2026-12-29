@@ -133,6 +133,69 @@ final class PageContextNormalizerTest extends TestCase
         $this->assertSame('About us', $context->fields[0]['value']);
     }
 
+    #[Test]
+    public function itCarriesALongTextInFull(): void
+    {
+        $text = str_repeat('é', 10000);
+
+        $context = $this->normalize(['fields' => [$this->textarea('data.description', $text)]]);
+
+        $this->assertSame($text, $context->fields[0]['value']);
+        $this->assertFalse($context->fields[0]['valueTruncated']);
+    }
+
+    /**
+     * A field whose text was cut must never read as complete, or a change to it deletes the rest (#500).
+     */
+    #[Test]
+    public function itFlagsAValueItHadToCut(): void
+    {
+        $context = $this->normalize(['fields' => [$this->textarea('data.description', str_repeat('a', 10001))]]);
+
+        $this->assertSame(10000, mb_strlen($context->fields[0]['value']));
+        $this->assertTrue($context->fields[0]['valueTruncated']);
+    }
+
+    #[Test]
+    public function itKeepsTheFlagOfAValueTheBrowserCut(): void
+    {
+        $field = ['valueTruncated' => true] + $this->textarea('data.description', 'The beginning');
+
+        $context = $this->normalize(['fields' => [$field]]);
+
+        $this->assertTrue($context->fields[0]['valueTruncated']);
+    }
+
+    /**
+     * Thirty long texts are over the byte cap together. Every field has to survive that, and each one
+     * that lost text has to say so.
+     */
+    #[Test]
+    public function itCutsLongValuesBeforeItDropsAFieldFromAnOversizedForm(): void
+    {
+        $fields = array_map(
+            fn (int $number): array => $this->textarea('data.text_' . $number, str_repeat('a', 9000)),
+            range(1, 30)
+        );
+
+        $context = $this->normalize(['fields' => $fields]);
+
+        $this->assertCount(30, $context->fields);
+        foreach ($context->fields as $field) {
+            $this->assertSame($field['valueTruncated'] ? 500 : 9000, mb_strlen($field['value']));
+        }
+        $this->assertContains(true, array_column($context->fields, 'valueTruncated'));
+        $this->assertContains(false, array_column($context->fields, 'valueTruncated'));
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function textarea(string $path, string $value): array
+    {
+        return ['path' => $path, 'label' => 'Text', 'type' => 'textarea', 'value' => $value];
+    }
+
     private function normalize(array $extra): \MagoAssistant\Mago\Model\Form\PageContext
     {
         $context = (new PageContextNormalizer(new FormPolicy()))->normalize($extra + [

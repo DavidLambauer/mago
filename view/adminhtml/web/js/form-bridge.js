@@ -14,10 +14,13 @@ define(['uiRegistry'], function (registry) {
 
     var DEFAULT_CAPS = {
         maxFields: 600,
-        maxFieldValueLength: 500,
+        maxFieldValueLength: 10000,
         maxFieldOptions: 50,
         maxPayloadBytes: 200000
     };
+
+    /* What a long value is cut back to when the snapshot as a whole is over its byte cap */
+    var SHORTENED_VALUE_LENGTH = 500;
 
     var ENTITY_ID_PARAMS = ['id', 'page_id', 'block_id', 'entity_id', 'category_id'];
 
@@ -168,11 +171,20 @@ define(['uiRegistry'], function (registry) {
     /**
      * @param {*} value
      * @param {Number} maxLength
+     * @returns {Boolean}
+     */
+    function isTooLong(value, maxLength) {
+        return typeof value === 'string' && value.length > maxLength;
+    }
+
+    /**
+     * @param {*} value
+     * @param {Number} maxLength
      * @param {Object} truncated
      * @returns {*}
      */
     function capValue(value, maxLength, truncated) {
-        if (typeof value !== 'string' || value.length <= maxLength) {
+        if (!isTooLong(value, maxLength)) {
             return value;
         }
 
@@ -272,13 +284,15 @@ define(['uiRegistry'], function (registry) {
 
         return components.slice(0, caps.maxFields).map(function (component) {
             var isSecret = isSecretField(component),
-                isHidden = isHiddenField(component);
+                isHidden = isHiddenField(component),
+                value = isSecret || isHidden ? null : component.value();
 
             return {
                 path: component.dataScope,
                 label: typeof component.label === 'function' ? component.label() : (component.label || ''),
                 type: isSecret ? 'password' : (component.formElement || ''),
-                value: isSecret || isHidden ? null : capValue(component.value(), caps.maxFieldValueLength, truncated),
+                value: capValue(value, caps.maxFieldValueLength, truncated),
+                valueTruncated: isTooLong(value, caps.maxFieldValueLength),
                 redacted: isSecret,
                 options: isSecret ? [] : capOptions(readOptions(component), caps.maxFieldOptions, truncated),
                 required: typeof component.required === 'function' ? !!component.required() : false,
@@ -463,7 +477,8 @@ define(['uiRegistry'], function (registry) {
     }
 
     /**
-     * Drops trailing fields until the serialized snapshot fits the byte cap. The per-field and
+     * Sheds option lists, then cuts long values (flagged, so nothing overwrites them), then drops
+     * trailing fields until the serialized snapshot fits the byte cap. The per-field and
      * per-option caps already bound most of the growth; this is the backstop that keeps a form
      * with many labels and option lists from producing an oversized POST body.
      *
@@ -475,17 +490,24 @@ define(['uiRegistry'], function (registry) {
     function withinByteCap(snapshotResult, maxBytes, truncated) {
         var json = JSON.stringify(snapshotResult);
         var index;
+        var valueIndex;
+        var field;
 
         while (new Blob([json]).size > maxBytes && snapshotResult.fields.length > 0) {
             index = indexOfLargestOptionList(snapshotResult.fields);
+            valueIndex = indexOfLongestValue(snapshotResult.fields);
 
-            if (index === -1) {
+            if (index !== -1) {
+                snapshotResult.fields[index].options = [];
+                truncated.options = true;
+            } else if (valueIndex !== -1) {
+                field = snapshotResult.fields[valueIndex];
+                field.value = capValue(field.value, SHORTENED_VALUE_LENGTH, truncated);
+                field.valueTruncated = true;
+            } else {
                 snapshotResult.fields.pop();
                 truncated.bytes = true;
                 snapshotResult.fieldCount = snapshotResult.fields.length;
-            } else {
-                snapshotResult.fields[index].options = [];
-                truncated.options = true;
             }
 
             json = JSON.stringify(snapshotResult);
@@ -516,6 +538,24 @@ define(['uiRegistry'], function (registry) {
         });
 
         return largestIndex;
+    }
+
+    /**
+     * @param {Array} fields
+     * @returns {Number} index of the longest value that can still be cut back, or -1 when there is none
+     */
+    function indexOfLongestValue(fields) {
+        var longestIndex = -1;
+        var longestLength = SHORTENED_VALUE_LENGTH;
+
+        fields.forEach(function (field, index) {
+            if (isTooLong(field.value, longestLength)) {
+                longestLength = field.value.length;
+                longestIndex = index;
+            }
+        });
+
+        return longestIndex;
     }
 
     /**

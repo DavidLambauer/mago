@@ -161,6 +161,32 @@ test.describe('Form bridge snapshot', () => {
     expect(fieldCount).toBeGreaterThan(0);
   });
 
+  /**
+   * The chat writes back the complete new value of a field, so a text that was cut has to say so (#500).
+   */
+  test('it carries a long text in full and flags one that is cut', async ({page}) => {
+    test.setTimeout(40000);
+
+    await chatPanel.openOn(page, 'catalog/product/edit/id/' + productId);
+    const result = await page.evaluate(() => {
+      const path = 'data.product.meta_description';
+      const registry = (window as any).require('uiRegistry');
+      const field = registry.filter((c: any) => c && c.dataScope === path && typeof c.value === 'function')[0];
+      const read = () => (window as any).magoFormBridge.snapshot().fields.find((f: any) => f.path === path);
+
+      field.value('a'.repeat(1500));
+      const whole = read();
+      field.value('a'.repeat(10001));
+
+      return {whole, cut: read()};
+    });
+
+    expect(result.whole.value).toHaveLength(1500);
+    expect(result.whole.valueTruncated).toBe(false);
+    expect(result.cut.value).toHaveLength(10000);
+    expect(result.cut.valueTruncated).toBe(true);
+  });
+
   test('it reports truncation when the form has more fields than the cap', async ({page}) => {
     test.setTimeout(40000);
 

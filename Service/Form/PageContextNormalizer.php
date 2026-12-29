@@ -26,6 +26,10 @@ use MagoAssistant\Mago\Model\Form\PageContext;
 class PageContextNormalizer
 {
     private const FIELD_TYPE_PASSWORD = 'password';
+
+    /* What a long value is cut back to when the snapshot as a whole is over its byte cap */
+    private const SHORTENED_VALUE_LENGTH = 500;
+
     private const SECRET_PATH_PATTERN = '/password|secret|token|api_key|apikey|private_key/i';
 
     private readonly \stdClass $unsupportedValue;
@@ -180,6 +184,7 @@ class PageContextNormalizer
         }
 
         $isHidden = (bool)($rawField['hidden'] ?? false);
+        $isTooLong = is_string($value) && mb_strlen($value) > ChatPanel::FORM_VALUE_LENGTH_CAP;
 
         return [
             'path' => $path,
@@ -189,6 +194,9 @@ class PageContextNormalizer
             // read_fields answers "not a field", write_fields refuses it. form-bridge.js already
             // sends null for it; this is the server's own check for a client that did not.
             'value' => $isHidden ? null : $this->capValueLength($value),
+            // True when "value" is only the beginning of what the field holds, cut here or already
+            // by the browser: read_fields says so and write_fields leaves such a field alone (#500)
+            'valueTruncated' => !$isHidden && ($isTooLong || ($rawField['valueTruncated'] ?? false) === true),
             'options' => $this->normalizeOptions($rawField['options'] ?? null),
             'required' => (bool)($rawField['required'] ?? false),
             'disabled' => (bool)($rawField['disabled'] ?? false),
@@ -297,23 +305,57 @@ class PageContextNormalizer
      * So an over-sized snapshot first sheds option lists, largest first, and only drops whole
      * fields once none are left: dropping from the tail straight away silently loses whichever
      * fields happen to register last (category_ids on the product form), which then read as "not
-     * a field on this form".
+     * a field on this form". In between it cuts long values, longest first, flagged as cut. Measured
+     * unescaped, the way the browser measures it: escaped, a Cyrillic text counts three times over.
      *
      * @param array<int,array<string,mixed>> $fields
      * @return array<int,array<string,mixed>>
      */
     private function capToByteSize(array $fields): array
     {
-        while ($fields !== [] && strlen((string)json_encode($fields)) > ChatPanel::FORM_BYTE_CAP) {
-            $index = $this->indexOfLargestOptionList($fields);
-            if ($index === null) {
+        while ($fields !== [] && $this->byteSize($fields) > ChatPanel::FORM_BYTE_CAP) {
+            $optionsIndex = $this->indexOfLargestOptionList($fields);
+            if ($optionsIndex !== null) {
+                $fields[$optionsIndex]['options'] = [];
+                continue;
+            }
+
+            $valueIndex = $this->indexOfLongestValue($fields);
+            if ($valueIndex === null) {
                 array_pop($fields);
                 continue;
             }
-            $fields[$index]['options'] = [];
+            $fields[$valueIndex]['value'] = mb_substr($fields[$valueIndex]['value'], 0, self::SHORTENED_VALUE_LENGTH);
+            $fields[$valueIndex]['valueTruncated'] = true;
         }
 
         return $fields;
+    }
+
+    /**
+     * @param array<int,array<string,mixed>> $fields
+     */
+    private function byteSize(array $fields): int
+    {
+        return strlen((string)json_encode($fields, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
+    }
+
+    /**
+     * @param array<int,array<string,mixed>> $fields
+     */
+    private function indexOfLongestValue(array $fields): ?int
+    {
+        $longestIndex = null;
+        $longestLength = self::SHORTENED_VALUE_LENGTH;
+        foreach ($fields as $index => $field) {
+            $length = is_string($field['value']) ? mb_strlen($field['value']) : 0;
+            if ($length > $longestLength) {
+                $longestLength = $length;
+                $longestIndex = $index;
+            }
+        }
+
+        return $longestIndex;
     }
 
     /**
