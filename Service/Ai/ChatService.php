@@ -384,7 +384,7 @@ class ChatService implements ChatServiceInterface
                     $toolCall['input'] ?? []
                 );
                 if ($reportStatus) {
-                    $onChunk('tool_status', [
+                    $this->reportToolStatus($onChunk, [
                         'name' => $toolCall['name'],
                         'tool_call_id' => $toolCall['id'],
                         'status' => 'running',
@@ -406,7 +406,7 @@ class ChatService implements ChatServiceInterface
                 );
 
                 if ($reportStatus) {
-                    $onChunk('tool_status', $status);
+                    $this->reportToolStatus($onChunk, $status);
                 }
 
                 $allToolCalls[] = $reportStatus
@@ -634,7 +634,7 @@ class ChatService implements ChatServiceInterface
                 $refusals[$toolCall['id']] = $this->toolCallGate->controlCharacterRefusal($controlCharacter);
                 continue;
             }
-            $plan = $this->planWrite($tool, $input);
+            $plan = $this->planWrite($tool, $input, $plans);
             if ($plan?->refusal !== null) {
                 $plans[$index] = $plan;
                 $refusals[$toolCall['id']] = [
@@ -688,11 +688,12 @@ class ChatService implements ChatServiceInterface
 
     /**
      * @param array<string, mixed> $input
+     * @param array<int, PlannedWrite> $earlier The writes that run before this one
      */
-    private function planWrite(ToolInterface $tool, array $input): ?PlannedWrite
+    private function planWrite(ToolInterface $tool, array $input, array $earlier): ?PlannedWrite
     {
         try {
-            return $tool instanceof WritePlannerInterface ? $tool->planWrite($input) : null;
+            return $tool instanceof WritePlannerInterface ? $tool->planWrite($input, $earlier) : null;
         } catch (\Throwable $e) {
             $this->errorReporter->log('Verify write ' . $tool->getName(), $e);
             throw new ConfirmationChanged('The proposed changes could not be verified. Nothing was saved.');
@@ -925,7 +926,7 @@ class ChatService implements ChatServiceInterface
             }
             if ($plan->fingerprint !== ($call['write_fingerprint'] ?? null)) {
                 $reason ??= isset($call['write_fingerprint'])
-                    ? 'The affected product links or their positions changed since the preview.'
+                    ? 'The affected product links or their positions differ from the preview.'
                     : 'The original preview could not be verified.';
             }
         }
@@ -963,12 +964,9 @@ class ChatService implements ChatServiceInterface
             }
         }
         [$tools, $calls] = $this->describedConfirmationCalls($next, $adminUserId, $plans, $counts);
+        $message = $reason . ' Nothing was saved.' . ($calls === [] ? '' : ' Review the updated proposal.');
 
-        return new ConfirmationChanged(
-            $reason . ' Nothing was saved.' . ($calls === [] ? '' : ' Review the updated proposal.'),
-            $tools,
-            $calls
-        );
+        return new ConfirmationChanged($message, $tools, $calls, $this->privacyService->tokenValues($message));
     }
 
     /**
@@ -1114,6 +1112,9 @@ class ChatService implements ChatServiceInterface
     }
 
     /**
+     * A status line quotes the arguments the model sent, so it can hold privacy tokens. It goes out
+     * with them, the way it is stored, plus the value behind each one for the panel to show as text.
+     *
      * @param array<string, mixed> $status
      */
     private function reportToolStatus(?callable $onChunk, array $status): void
@@ -1122,7 +1123,12 @@ class ChatService implements ChatServiceInterface
             return;
         }
 
-        $onChunk('tool_status', $status);
+        $tokens = $this->privacyService->tokenValues(implode("\n", array_filter(
+            [$status['message'] ?? null, $status['done_message'] ?? null],
+            'is_string'
+        )));
+
+        $onChunk('tool_status', $tokens === [] ? $status : $status + ['tokens' => $tokens]);
     }
 
     /**

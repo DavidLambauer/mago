@@ -871,7 +871,7 @@ define([
                     if (t.calls && t.calls.length) {
                         t.calls = previewedCallsWithValues(t.calls, tokens);
                     }
-                    return t;
+                    return statusWithValues(t, ['status_message', 'status_done_message', 'status_error'], tokens);
                 });
                 if (m.role === 'assistant' && tools.length) {
                     pendingTools = pendingTools.concat(tools);
@@ -1591,6 +1591,15 @@ define([
 
     // A value in a route is sent percent-encoded, as PHP's rawurlencode writes it; everywhere else
     // in a previewed call it is sent as it is. Every string of the call is text on the card.
+    // A tool's status line quotes the arguments the model sent, so it can hold privacy tokens;
+    // shown with their values, as text, like every other line.
+    function statusWithValues(status, keys, tokens) {
+        keys.forEach((key) => {
+            if (typeof status[key] === 'string') status[key] = vaultTokens.replaceTokens(status[key], tokens);
+        });
+        return status;
+    }
+
     function previewedCallsWithValues(calls, tokens) {
         var encoded = {};
         Object.keys(tokens || {}).forEach(function(token) {
@@ -1951,6 +1960,7 @@ define([
                         addToolTag(msg, d.name);
                     }
                     else if (evt==='tool_status') {
+                        d = statusWithValues(d, ['message', 'done_message'], d.tokens);
                         if (!msg) { loading.style.display='none'; msg=addMsg('assistant',''); content=msg.querySelector('.mago-message-content'); }
                         updateToolStatus(msg, d.name, d.status, d.message, d.done_message);
                         if (d.status === 'done' && d.exportable) exportableCalls.push(d);
@@ -2389,6 +2399,7 @@ define([
                         addToolTag(msg, d.name);
                     }
                     else if (evt==='tool_status') {
+                        d = statusWithValues(d, ['message', 'done_message'], d.tokens);
                         // The confirmed write reports into the progress card; anything
                         // after it (follow-up reads) goes under the new answer.
                         if (run && run.card) {

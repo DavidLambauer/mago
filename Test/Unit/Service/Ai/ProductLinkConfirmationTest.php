@@ -58,6 +58,7 @@ use MagoAssistant\Mago\Test\Unit\Fakes\FakeStoreManager;
 use MagoAssistant\Mago\Test\Unit\Fakes\FakeUsageLogger;
 use MagoAssistant\Mago\Test\Unit\Fakes\FakeUserContext;
 use PHPUnit\Framework\Attributes\Test;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -86,7 +87,7 @@ final class ProductLinkConfirmationTest extends TestCase
     }
 
     /** @param list<array<string, mixed>> $calls */
-    private function propose(array $calls): void
+    private function queueProposal(array $calls): void
     {
         // The first provider turn receives the skill instructions before it proposes the write again.
         $proposal = ['content' => '', 'tool_calls' => $calls];
@@ -155,7 +156,7 @@ final class ProductLinkConfirmationTest extends TestCase
     }
 
     /** @return array<string, mixed> */
-    private function link(string $id, string $sku, string ...$linkedSkus): array
+    private function addLinks(string $id, string $sku, string ...$linkedSkus): array
     {
         return ['id' => $id, 'name' => 'product_links', 'input' => [
             'action' => 'add_links', 'skus' => [$sku], 'linked_skus' => $linkedSkus, 'link_type' => 'related',
@@ -209,7 +210,7 @@ final class ProductLinkConfirmationTest extends TestCase
     #[Test]
     public function restCountsAllCouponCallsAndAllowsExactlyTheLimit(): void
     {
-        $this->propose([$this->codes('a', '60') + ['bulk' => ['total' => 1]], $this->codes('b', 40)]);
+        $this->queueProposal([$this->codes('a', '60') + ['bulk' => ['total' => 1]], $this->codes('b', 40)]);
         $rest = $this->restChat($this->withProductLinks(new FakeProductLinkGateway()), new FakeConversationRepository());
         $json = new Json();
         $reply = $json->unserialize($rest->sendMessage('Generate two batches of codes'));
@@ -230,7 +231,7 @@ final class ProductLinkConfirmationTest extends TestCase
     public function neitherChatNorRestOffersOrRetriesPartOfAnOversizedProposal(): void
     {
         $calls = [$this->codes('a', 80), $this->codes('b', 80), $this->codes('c', 80)];
-        $this->propose($calls);
+        $this->queueProposal($calls);
         $service = $this->withProductLinks(new FakeProductLinkGateway());
         $events = [];
         $chat = $service->processMessageStreaming(
@@ -260,7 +261,7 @@ final class ProductLinkConfirmationTest extends TestCase
     public function chatShowsIndependentLimitsAndChecksOnlyTheSelectionAgainstCurrentSettings(): void
     {
         $catalog = $this->catalogWithLinks(41);
-        $this->propose([$this->codes('codes', 60), $this->removeAll()]);
+        $this->queueProposal([$this->codes('codes', 60), $this->removeAll()]);
         $service = $this->withProductLinks($catalog, [self::LINK_LIMIT => '50']);
         $events = [];
         $proposal = $service->processMessageStreaming(
@@ -303,7 +304,7 @@ final class ProductLinkConfirmationTest extends TestCase
     public function aLargerCatalogBlocksTheEntireRestSelectionBeforeOfferingAnyReplacement(): void
     {
         $limits = [self::LINK_LIMIT => '50'];
-        $this->propose([$this->codes('codes', 60), $this->removeAll()]);
+        $this->queueProposal([$this->codes('codes', 60), $this->removeAll()]);
         $repository = new FakeConversationRepository();
         $before = $this->withProductLinks($this->catalogWithLinks(41), $limits);
         $json = new Json();
@@ -351,7 +352,7 @@ final class ProductLinkConfirmationTest extends TestCase
     {
         $repository = new FakeConversationRepository();
         $catalog = $this->catalogWithLinks(41);
-        $this->propose([$this->codes('a', 40), $this->codes('b', 60), $this->removeAll()]);
+        $this->queueProposal([$this->codes('a', 40), $this->codes('b', 60), $this->removeAll()]);
         $before = $this->restChat($this->withProductLinks($catalog), $repository);
         $json = new Json();
         $card = $json->unserialize($before->sendMessage('Generate codes and remove links'));
@@ -388,7 +389,7 @@ final class ProductLinkConfirmationTest extends TestCase
         $repository = new FakeConversationRepository();
         $one = $this->codes('codes', 1);
         unset($one['input']['quantity']);
-        $this->propose([$this->removeAll(), $one]);
+        $this->queueProposal([$this->removeAll(), $one]);
         $json = new Json();
         $before = $this->restChat($this->withProductLinks($catalog), $repository);
         $card = $json->unserialize($before->sendMessage('Remove links and generate a code'));
@@ -428,7 +429,7 @@ final class ProductLinkConfirmationTest extends TestCase
     {
         $repository = new FakeConversationRepository();
         $calls = [$this->codes('codes', 60), $this->removeAll()];
-        $this->propose($calls);
+        $this->queueProposal($calls);
         $json = new Json();
         $before = $this->restChat($this->withProductLinks($this->catalogWithLinks(1)), $repository);
         $card = $json->unserialize($before->sendMessage('Generate codes and remove links'));
@@ -454,7 +455,7 @@ final class ProductLinkConfirmationTest extends TestCase
         $repository = new FakeConversationRepository();
         $before = (new FakeProductLinkGateway())->withProducts('A', 'B', 'C', 'D')
             ->withLink('A', LinkType::Related, 'B', 1)->withLink('A', LinkType::Related, 'C', 2);
-        $this->propose([$this->removeAll()]);
+        $this->queueProposal([$this->removeAll()]);
         $rest = $this->restChat($this->withProductLinks($before), $repository);
         $json = new Json();
         $original = $json->unserialize($rest->sendMessage('Remove all related products from A'));
@@ -554,8 +555,8 @@ final class ProductLinkConfirmationTest extends TestCase
     {
         $catalog = (new FakeProductLinkGateway())->withProducts('A', 'B');
         $service = $this->withProductLinks($catalog);
-        $this->client->withTurn(['content' => '', 'tool_calls' => [$this->link('typo', 'QA-TYPO', 'B')]])
-            ->withTurn(['content' => '', 'tool_calls' => [$this->link('fixed', 'A', 'B')]]);
+        $this->client->withTurn(['content' => '', 'tool_calls' => [$this->addLinks('typo', 'QA-TYPO', 'B')]])
+            ->withTurn(['content' => '', 'tool_calls' => [$this->addLinks('fixed', 'A', 'B')]]);
         [$reply, $events] = $this->chat($service);
 
         self::assertTrue($reply['pending_confirmation']);
@@ -569,8 +570,8 @@ final class ProductLinkConfirmationTest extends TestCase
     public function restLetsTheModelCorrectARefusedLinkChange(): void
     {
         $catalog = (new FakeProductLinkGateway())->withProducts('A', 'B');
-        $this->client->withTurn(['content' => '', 'tool_calls' => [$this->link('typo', 'QA-TYPO', 'B')]])
-            ->withTurn(['content' => '', 'tool_calls' => [$this->link('fixed', 'A', 'B')]]);
+        $this->client->withTurn(['content' => '', 'tool_calls' => [$this->addLinks('typo', 'QA-TYPO', 'B')]])
+            ->withTurn(['content' => '', 'tool_calls' => [$this->addLinks('fixed', 'A', 'B')]]);
         $rest = $this->restChat($this->withProductLinks($catalog), new FakeConversationRepository());
         $reply = (new Json())->unserialize($rest->sendMessage('Link B to QA-TYPO'));
 
@@ -585,7 +586,7 @@ final class ProductLinkConfirmationTest extends TestCase
     public function aRefusedLinkChangeKeepsTheOtherActionOnTheCard(): void
     {
         $catalog = (new FakeProductLinkGateway())->withProducts('A', 'B')->withLink('A', LinkType::Related, 'B', 1);
-        $this->propose([$this->codes('codes', 20), $this->link('exists', 'A', 'B')]);
+        $this->queueProposal([$this->codes('codes', 20), $this->addLinks('exists', 'A', 'B')]);
         $service = $this->withProductLinks($catalog);
         [$reply, $events] = $this->chat($service);
 
@@ -607,7 +608,7 @@ final class ProductLinkConfirmationTest extends TestCase
         $remove['input']['skus'] = ['B'];
         $before = $this->withProductLinks($catalog);
         $card = $before->prepareToolConfirmation(
-            [$this->codes('codes', 20), $this->link('add', 'A', 'B', 'C'), $remove],
+            [$this->codes('codes', 20), $this->addLinks('add', 'A', 'B', 'C'), $remove],
             null,
             self::ADMIN_ID
         );
@@ -687,7 +688,7 @@ final class ProductLinkConfirmationTest extends TestCase
     public function aRenameDoesNotInvalidateApprovalAndExecutionDoesNotPlanAThirdTime(): void
     {
         $before = (new FakeProductLinkGateway())->withProducts('A', 'B', 'C')->withLink('A', LinkType::Related, 'B', 1);
-        $this->propose([$this->removeAll()]);
+        $this->queueProposal([$this->removeAll()]);
         $events = [];
         $proposal = $this->withProductLinks($before)->processMessageStreaming(
             [['role' => 'user', 'content' => 'Remove all related products from A']],
@@ -802,5 +803,170 @@ final class ProductLinkConfirmationTest extends TestCase
             self::assertSame([], $catalog->appliedChanges());
             self::assertStringContainsString('D to position 2', $change->tools[0]['impacts'][1]);
         }
+    }
+
+    #[Test]
+    #[TestWith([true])]
+    #[TestWith([false])]
+    public function eachLinkWriteIsPlannedOnTheLinksTheOnesBeforeItLeave(bool $isPanel): void
+    {
+        $catalog = (new FakeProductLinkGateway())->withProducts('A', 'B', 'C', 'D')
+            ->withLink('A', LinkType::Related, 'B', 1)->withLink('A', LinkType::Upsell, 'B', 7);
+        $service = $this->withProductLinks($catalog);
+        $calls = [
+            $this->link('first', 'add_links', ['C']),
+            $this->link('second', 'add_links', ['D']),
+            $this->link('order', 'set_positions', ['D']),
+        ];
+
+        $proposal = $this->propose($service, $calls, $isPanel);
+
+        self::assertSame([1, 1, 3], array_column(array_column($proposal, 'bulk'), 'count'));
+        self::assertSame(5, $proposal[2]['bulk']['total']);
+        self::assertStringContainsString('adds C (position 2)', $proposal[0]['impacts'][1]);
+        self::assertStringContainsString('adds D (position 3)', $proposal[1]['impacts'][1]);
+        self::assertSame('D to position 1, B to position 2, C to position 3.', $proposal[2]['impacts'][1]);
+        self::assertSame([], $catalog->appliedChanges());
+        $service->executeConfirmedTools($proposal, self::ADMIN_ID, null, ['first', 'second', 'order']);
+        self::assertSame(
+            ['A -related-> B @2', 'A -related-> C @3', 'A -related-> D @1', 'A -upsell-> B @7'],
+            $catalog->linkSummary()
+        );
+    }
+
+    #[Test]
+    #[TestWith([true])]
+    #[TestWith([false])]
+    public function aLinkRemovedEarlierOnTheCardCanBeAddedBack(bool $isPanel): void
+    {
+        $catalog = (new FakeProductLinkGateway())->withProducts('A', 'B', 'C')
+            ->withLink('A', LinkType::Related, 'B', 1)->withLink('A', LinkType::Related, 'C', 2);
+        $service = $this->withProductLinks($catalog);
+
+        $proposal = $this->propose($service, [
+            $this->link('remove', 'remove_links', ['B']),
+            $this->link('add', 'add_links', ['B']),
+        ], $isPanel);
+
+        self::assertStringContainsString('removes B (position 1)', $proposal[0]['impacts'][1]);
+        self::assertStringContainsString('adds B (position 3)', $proposal[1]['impacts'][1]);
+        $results = $service->executeConfirmedTools($proposal, self::ADMIN_ID, null, ['remove', 'add']);
+        self::assertSame(1, $results['add']['added_count']);
+        self::assertSame(['A -related-> B @3', 'A -related-> C @2'], $catalog->linkSummary());
+    }
+
+    #[Test]
+    public function removingAndRestoringTheSameLinkCountsAsTwoChanges(): void
+    {
+        $catalog = (new FakeProductLinkGateway())->withProducts('A', 'B')->withLink('A', LinkType::Related, 'B', 1);
+        $service = $this->withProductLinks($catalog, [self::LINK_LIMIT => '1']);
+        $this->queueProposal([$this->removeAll(), $this->addLinks('restore', 'A', 'B')]);
+
+        [$reply, $events] = $this->chat($service);
+
+        self::assertFalse($reply['pending_confirmation']);
+        self::assertStringContainsString('2 product link changes. The limit is 1', $reply['content']);
+        self::assertArrayNotHasKey('confirm', $events);
+        self::assertSame([], $catalog->appliedChanges());
+    }
+
+    #[Test]
+    public function leavingOutAnEarlierWriteAsksAgainWhenThatMovesALaterOne(): void
+    {
+        $catalog = (new FakeProductLinkGateway())->withProducts('A', 'B', 'C', 'D')
+            ->withLink('A', LinkType::Related, 'B', 1);
+        $service = $this->withProductLinks($catalog);
+        $proposal = $this->propose($service, [
+            $this->link('first', 'add_links', ['C']),
+            $this->link('second', 'add_links', ['D']),
+        ], true);
+
+        try {
+            $service->executeConfirmedTools($proposal, self::ADMIN_ID, null, ['second']);
+            self::fail('D was saved at a position the card did not show.');
+        } catch (ConfirmationChanged $change) {
+            self::assertSame([], $catalog->appliedChanges());
+            self::assertStringContainsString('differ from the preview', $change->getMessage());
+            self::assertCount(1, $change->tools);
+            self::assertSame(1, $change->tools[0]['bulk']['total']);
+            self::assertStringContainsString('adds D (position 2)', $change->tools[0]['impacts'][1]);
+            $service->executeConfirmedTools($change->toolCalls, self::ADMIN_ID);
+            self::assertSame(['A -related-> B @1', 'A -related-> D @2'], $catalog->linkSummary());
+        }
+    }
+
+    #[Test]
+    public function aRefusalAtApprovalCarriesTheValuesBehindItsTokensForThePanel(): void
+    {
+        $token = $this->privacy->scrubText('anna@example.com');
+        $call = $this->link('add', 'add_links', [$token]);
+        $before = (new FakeProductLinkGateway())->withProducts('A', 'anna@example.com');
+        $proposal = $this->propose($this->withProductLinks($before), [$call], true);
+
+        try {
+            $this->withProductLinks((new FakeProductLinkGateway())->withProducts('A'))
+                ->executeConfirmedTools($proposal, self::ADMIN_ID);
+            self::fail('A link to a deleted product was accepted.');
+        } catch (ConfirmationChanged $change) {
+            self::assertStringContainsString('Unknown SKU: ' . $token . '.', $change->getMessage());
+            self::assertSame([$token => 'anna@example.com'], $change->tokens);
+        }
+    }
+
+    #[Test]
+    public function restShowsTheValuesInARefusalAndStoresTheTokens(): void
+    {
+        $repository = new FakeConversationRepository();
+        $before = (new FakeProductLinkGateway())->withProducts('A', 'anna@example.com');
+        $turn = ['content' => '', 'tool_calls' => [$this->link('add', 'add_links', ['mago://email_1'])]];
+        $this->client->withTurn($turn)->withTurn($turn);
+        $json = new Json();
+        $original = $json->unserialize(
+            $this->restChat($this->withProductLinks($before), $repository)
+                ->sendMessage('Add anna@example.com to the related products of A')
+        );
+
+        $now = (new FakeProductLinkGateway())->withProducts('A');
+        $reply = $json->unserialize(
+            $this->restChat($this->withProductLinks($now), $repository)->confirmAction($original['message_id'], true)
+        );
+
+        self::assertFalse($reply['success']);
+        self::assertStringContainsString('Unknown SKU: anna@example.com.', $reply['content']);
+        self::assertStringContainsString('Unknown SKU: anna@example.com.', $reply['tool_results']['add']['reason']);
+        $stored = (string)$json->serialize($repository->getMessages($original['conversation_id']));
+        self::assertStringNotContainsString('anna@example.com', $stored);
+        self::assertStringContainsString('email_1', $stored);
+    }
+
+    /**
+     * @param list<string> $linkedSkus
+     * @return array<string, mixed>
+     */
+    private function link(string $id, string $action, array $linkedSkus): array
+    {
+        $product = $action === 'set_positions' ? ['sku' => 'A'] : ['skus' => ['A']];
+
+        return ['id' => $id, 'name' => 'product_links', 'input' => [
+            'action' => $action, 'linked_skus' => $linkedSkus, 'link_type' => 'related',
+        ] + $product];
+    }
+
+    /**
+     * The stored calls of the card the model's proposal leads to, on the panel or over REST
+     *
+     * @param list<array<string, mixed>> $calls
+     * @return array<int, array<string, mixed>>
+     */
+    private function propose(ChatService $service, array $calls, bool $isPanel): array
+    {
+        $this->queueProposal($calls);
+        $messages = [['role' => 'user', 'content' => 'Change the related products of A']];
+        $response = $isPanel
+            ? $service->processMessageStreaming($messages, static fn () => null, null, self::ADMIN_ID)
+            : $service->processMessage($messages, null, self::ADMIN_ID);
+        self::assertTrue($response['pending_confirmation']);
+
+        return $response['tool_calls'];
     }
 }
