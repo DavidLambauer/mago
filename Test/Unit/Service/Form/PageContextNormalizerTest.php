@@ -6,6 +6,7 @@ declare(strict_types=1);
 
 namespace MagoAssistant\Mago\Test\Unit\Service\Form;
 
+use MagoAssistant\Mago\Block\Adminhtml\ChatPanel;
 use MagoAssistant\Mago\Service\Form\FormPolicy;
 use MagoAssistant\Mago\Service\Form\PageContextNormalizer;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -157,6 +158,27 @@ final class PageContextNormalizerTest extends TestCase
     }
 
     #[Test]
+    public function itRecognizesPrefixesFromAnOlderTabWithoutPerFieldFlags(): void
+    {
+        $prefix = str_repeat('a', 498) . '😀'; // 500 UTF-16 code units in the old browser bridge
+        $plainText = str_repeat('a', 500);
+        $context = $this->normalize([
+            'truncated' => ['values' => true],
+            'fields' => [
+                $this->textarea('description', $prefix),
+                $this->textarea('body', $plainText),
+                $this->textarea('title', 'Summer sale'),
+                ['valueTruncated' => false] + $this->textarea('knownComplete', $plainText),
+                ['path' => 'category_ids', 'value' => range(1, 200)],
+            ],
+        ]);
+
+        $this->assertSame([true, true, false, false, false], array_column($context->fields, 'valueTruncated'));
+        $complete = $this->normalize(['fields' => [$this->textarea('body', $plainText)]]);
+        $this->assertFalse($complete->fields[0]['valueTruncated']);
+    }
+
+    #[Test]
     public function itKeepsTheFlagOfAValueTheBrowserCut(): void
     {
         $field = ['valueTruncated' => true] + $this->textarea('data.description', 'The beginning');
@@ -186,6 +208,31 @@ final class PageContextNormalizerTest extends TestCase
         }
         $this->assertContains(true, array_column($context->fields, 'valueTruncated'));
         $this->assertContains(false, array_column($context->fields, 'valueTruncated'));
+    }
+
+    #[Test]
+    public function itKeepsAsManyMultibyteFieldsAsFitAfterRemovingOptionsAndShorteningText(): void
+    {
+        $text = str_repeat('😀', 501);
+        $fields = array_map(
+            fn (int $number): array => $this->textarea('text_' . $number, $text) + [
+                'options' => [['value' => '1', 'label' => 'Été']],
+            ],
+            range(1, 100)
+        );
+
+        $kept = $this->normalize(['fields' => $fields])->fields;
+
+        $this->assertNotEmpty($kept);
+        $this->assertLessThan(count($fields), count($kept));
+        $this->assertSame([], $kept[0]['options']);
+        $this->assertSame(str_repeat('😀', 500), $kept[0]['value']);
+        $this->assertTrue($kept[0]['valueTruncated']);
+        $flags = JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR;
+        $this->assertLessThanOrEqual(ChatPanel::FORM_BYTE_CAP, strlen(json_encode($kept, $flags)));
+        $next = $kept[0];
+        $next['path'] = 'text_' . (count($kept) + 1);
+        $this->assertGreaterThan(ChatPanel::FORM_BYTE_CAP, strlen(json_encode([...$kept, $next], $flags)));
     }
 
     /**

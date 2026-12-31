@@ -187,6 +187,48 @@ test.describe('Form bridge snapshot', () => {
     expect(result.cut.valueTruncated).toBe(true);
   });
 
+  test('it counts Unicode characters without splitting an emoji at either text limit', async ({page}) => {
+    test.setTimeout(40000);
+
+    await chatPanel.openOn(page, 'catalog/product/edit/id/' + productId);
+    const result = await page.evaluate(() => {
+      const path = 'data.product.meta_description';
+      const registry = (window as any).require('uiRegistry');
+      const field = registry.filter((c: any) => c?.dataScope === path && typeof c.value === 'function')[0];
+      const read = () => (window as any).magoFormBridge.snapshot().fields.find((f: any) => f.path === path);
+      const limit = 'a'.repeat(9999) + '😀';
+
+      field.value(limit);
+      const whole = read();
+      field.value(limit + 'x');
+      const cut = read();
+      field.value('a'.repeat(499) + '😀' + 'x'.repeat(9400));
+      const snapshot = (window as any).magoFormBridge.snapshot();
+      for (const item of snapshot.fields) {
+        if (item.options) item.options = [];
+      }
+      (window as any).MAGO_CONFIG.formByteCap = new Blob([JSON.stringify(snapshot)]).size - 100;
+
+      const shortened = (window as any).magoFormBridge.snapshot();
+
+      return {
+        whole,
+        cut,
+        shortened: shortened.fields.find((f: any) => f.path === path),
+        bytes: new Blob([JSON.stringify(shortened)]).size,
+        cap: (window as any).MAGO_CONFIG.formByteCap,
+      };
+    });
+
+    expect(result.whole.value).toBe('a'.repeat(9999) + '😀');
+    expect(result.whole.valueTruncated).toBe(false);
+    expect(result.cut.value).toBe(result.whole.value);
+    expect(result.cut.valueTruncated).toBe(true);
+    expect(result.shortened.value).toBe('a'.repeat(499) + '😀');
+    expect(result.shortened.valueTruncated).toBe(true);
+    expect(result.bytes).toBeLessThanOrEqual(result.cap);
+  });
+
   test('it reports truncation when the form has more fields than the cap', async ({page}) => {
     test.setTimeout(40000);
 

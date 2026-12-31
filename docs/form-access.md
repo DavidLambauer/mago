@@ -370,11 +370,15 @@ field and would otherwise delete the part it never saw:
 
 - A field whose value was cut carries `valueTruncated`. `read_fields` returns the beginning with
   `truncated: true` and says so, and `write_fields` refuses to change the field.
+- Both limits count Unicode code points. A tab still running the older bridge only tells the
+  server that some value was cut. When that happens, the server treats unmarked text at the
+  old cutoff as incomplete until the administrator reloads the page.
 - `write_fields` refuses a new value over `FORM_VALUE_LENGTH_CAP` instead of cutting it, for the open
-  form and for navigate-then-act.
+  form and for navigate-then-act. The browser checks the live value again before applying a
+  change, including on a form that only opened after confirmation.
 - `read_fields` keeps its result under the configured tool output limit
   (`mago/tools/max_response_tokens`). A value that does not fit is left out as a whole, and the model
-  is told to read that field in a separate call.
+  is told to read that field in a separate call or ask for a manual edit if it cannot fit alone.
 
 ### The tool contract
 
